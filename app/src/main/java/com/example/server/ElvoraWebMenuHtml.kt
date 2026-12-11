@@ -63,6 +63,8 @@ object ElvoraWebMenuHtml {
     .rest-name{font-size:18px;font-weight:800;margin:2px 0 0;line-height:1.2;}
     .table-pill{background:var(--primary);color:#fff;font-size:12px;font-weight:700;padding:6px 12px;border-radius:999px;white-space:nowrap;}
     .welcome{font-size:12px;color:#D1D5DB;margin:8px 0 0;line-height:1.4;}
+    .contact-bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;}
+    .contact-pill{display:inline-flex;align-items:center;gap:5px;background:rgba(255,255,255,0.12);color:#fff;text-decoration:none;font-size:11px;font-weight:700;padding:5px 10px;border-radius:999px;}
     .search-wrap{padding:12px 16px 6px;background:#fff;border-bottom:1px solid var(--border);}
     .search-input{width:100%;padding:11px 14px;border:1.5px solid var(--border);border-radius:12px;font-size:14px;outline:none;background:#F9FAFB;}
     .search-input:focus{border-color:var(--primary);background:#fff;}
@@ -130,6 +132,7 @@ object ElvoraWebMenuHtml {
       <div class="table-pill" id="tableBadge">$safeTbl</div>
     </div>
     <p class="welcome" id="welcomeMsg">Loading fresh menu from restaurant...</p>
+    <div class="contact-bar" id="contactBar" style="display:none;"></div>
   </header>
 
   <div class="status-banner" id="trackerCard">
@@ -283,6 +286,21 @@ async function loadMenu(){
     document.getElementById('restName').textContent = data.restaurantName || 'ELVORA';
     document.getElementById('tableBadge').textContent = data.tableBadge || '$safeTbl';
     document.getElementById('welcomeMsg').textContent = data.welcomeMessage || '';
+    const cBar = document.getElementById('contactBar');
+    let cHtml = '';
+    if(data.restaurantAddress || data.googleMapsUrl){
+      const label = esc(data.restaurantAddress || data.restaurantCity || 'View on Google Maps');
+      const url = esc(data.googleMapsUrl || ('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(data.restaurantAddress || data.restaurantName || '')));
+      cHtml += '<a class="contact-pill" href="'+url+'" target="_blank" rel="noopener">📍 '+label+' (Google Maps)</a>';
+    }
+    if(data.restaurantPhone){
+      const cleanTel = String(data.restaurantPhone).replace(/[^0-9+]/g,'');
+      cHtml += '<a class="contact-pill" href="tel:'+esc(cleanTel)+'">📞 '+esc(data.restaurantPhone)+'</a>';
+    }
+    if(cHtml){
+      cBar.innerHTML = cHtml;
+      cBar.style.display = 'flex';
+    }
     const cats = ['All'];
     state.items.forEach(i => { if(i.category && !cats.includes(i.category)) cats.push(i.category); });
     state.categories = cats;

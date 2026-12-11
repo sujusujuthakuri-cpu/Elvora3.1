@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -27,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import com.example.R
 import com.example.data.StaffEntity
+import com.example.location.GoogleMapsLocationHelper
 import com.example.ui.components.StaffAvatar
 import com.example.ui.components.rememberPhotoPickerController
 import com.example.ui.theme.*
@@ -36,6 +38,7 @@ import com.example.ui.viewmodel.SaasAuthScreen
 
 @Composable
 fun ManageDashboardScreen(viewModel: ElvoraViewModel) {
+  val context = LocalContext.current
   val restaurants by viewModel.allRestaurants.collectAsState()
   var showInviteDialog by remember { mutableStateOf(false) }
   var showSwitchBusinessDialog by remember { mutableStateOf(false) }
@@ -86,7 +89,49 @@ fun ManageDashboardScreen(viewModel: ElvoraViewModel) {
               Text("Switch", modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
           }
-          Spacer(modifier = Modifier.height(16.dp))
+          Spacer(modifier = Modifier.height(10.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = Color.White.copy(alpha = 0.1f),
+              modifier = Modifier.weight(1f).clickable {
+                GoogleMapsLocationHelper.openInGoogleMaps(
+                  context = context,
+                  latitude = viewModel.activeRestaurantLatitude,
+                  longitude = viewModel.activeRestaurantLongitude,
+                  label = viewModel.activeRestaurantName,
+                  customUrl = viewModel.activeRestaurantMapsUrl
+                )
+              }
+            ) {
+              Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Default.LocationOn, contentDescription = "Open Google Maps", tint = Color(0xFF93C5FD), modifier = Modifier.size(15.dp))
+                Text(
+                  viewModel.activeRestaurantAddress.ifBlank { viewModel.activeRestaurantCity },
+                  color = Color.White,
+                  fontSize = 11.sp,
+                  maxLines = 1
+                )
+              }
+            }
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = Color.White.copy(alpha = 0.1f),
+              modifier = Modifier.clickable {
+                GoogleMapsLocationHelper.dialPhoneNumber(context, viewModel.activeRestaurantPhone)
+              }
+            ) {
+              Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Icon(Icons.Default.Phone, contentDescription = "Call Number", tint = ElvoraGreen, modifier = Modifier.size(14.dp))
+                Text(viewModel.activeRestaurantPhone, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+              }
+            }
+          }
+          Spacer(modifier = Modifier.height(12.dp))
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(
               onClick = { showInviteDialog = true },
@@ -120,6 +165,9 @@ fun ManageDashboardScreen(viewModel: ElvoraViewModel) {
 
     item {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ManagementSectionCard("My Location, Number & Google Map", Icons.Default.LocationOn, Color(0xFF1A73E8)) {
+          viewModel.navigateTo(ElvoraScreen.Settings)
+        }
         ManagementSectionCard("QR Menu & Customer Ordering", Icons.Default.QrCode2, ElvoraPrimary) {
           viewModel.navigateTo(ElvoraScreen.QrMenuManager)
         }
@@ -167,6 +215,9 @@ fun ManageDashboardScreen(viewModel: ElvoraViewModel) {
         }
         ManagementSectionCard("Support & FAQs", Icons.Default.Help, ElvoraCharcoal) {
           viewModel.navigateTo(ElvoraScreen.Support)
+        }
+        ManagementSectionCard("My SaaS Subscription", Icons.Default.WorkspacePremium, ElvoraGold) {
+          viewModel.navigateTo(ElvoraScreen.Subscription)
         }
         if (viewModel.isSuperAdmin) {
           ManagementSectionCard("SaaS Super Admin Console", Icons.Default.AdminPanelSettings, ElvoraPrimary) {

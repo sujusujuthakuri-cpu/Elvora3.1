@@ -31,5 +31,8 @@ data class RestaurantTenantEntity(
   val subscriptionPlan: String = "Free Trial", // Free Trial, Standard, Professional, Enterprise
   val subscriptionStatus: String = "Active", // Active, Expired, Suspended
   val restaurantToken: String = "",
-  val coverImageUrl: String = "res:img_restaurant_cover"
+  val coverImageUrl: String = "res:img_restaurant_cover",
+  val latitude: Double = 27.7116,
+  val longitude: Double = 85.3156,
+  val googleMapsUrl: String = ""
 )

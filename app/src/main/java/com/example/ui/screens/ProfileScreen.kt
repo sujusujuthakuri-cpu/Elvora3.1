@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.*
+import com.example.ui.viewmodel.ElvoraScreen
 import com.example.ui.viewmodel.ElvoraViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -95,6 +96,19 @@ fun ProfileScreen(viewModel: ElvoraViewModel) {
           shape = RoundedCornerShape(10.dp)
         ) {
           Text("Save Profile Changes", fontWeight = FontWeight.Bold, color = Color.White)
+        }
+      }
+
+      item {
+        Button(
+          onClick = { viewModel.navigateTo(ElvoraScreen.Subscription) },
+          modifier = Modifier.fillMaxWidth().height(48.dp),
+          colors = ButtonDefaults.buttonColors(containerColor = ElvoraForest),
+          shape = RoundedCornerShape(10.dp)
+        ) {
+          Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = ElvoraGold)
+          Spacer(modifier = Modifier.width(8.dp))
+          Text("My SaaS Subscription & Invoices", fontWeight = FontWeight.Bold, color = Color.White)
         }
       }
 

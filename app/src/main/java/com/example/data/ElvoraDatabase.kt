@@ -32,15 +32,20 @@ import kotlinx.coroutines.launch
     CustomerOrderItemEntity::class,
     OrderCustomizationEntity::class,
     CustomerOrderStatusHistoryEntity::class,
-    QrScanLogEntity::class
+    QrScanLogEntity::class,
+    SubscriptionPlanEntity::class,
+    RestaurantSubscriptionEntity::class,
+    SubscriptionPaymentEntity::class,
+    SubscriptionInvoiceEntity::class
   ],
-  version = 7,
+  version = 9,
   exportSchema = false
 )
 abstract class ElvoraDatabase : RoomDatabase() {
   abstract fun elvoraDao(): ElvoraDao
   abstract fun saasDao(): SaasDao
   abstract fun qrDao(): QrDao
+  abstract fun subscriptionDao(): SubscriptionDao
 
   companion object {
     @Volatile private var INSTANCE: ElvoraDatabase? = null
@@ -48,6 +53,23 @@ abstract class ElvoraDatabase : RoomDatabase() {
     private val MIGRATION_6_7 = object : Migration(6, 7) {
       override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE staff ADD COLUMN photoUrl TEXT NOT NULL DEFAULT ''")
+      }
+    }
+
+    private val MIGRATION_7_8 = object : Migration(7, 8) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE restaurant_tenants ADD COLUMN latitude REAL NOT NULL DEFAULT 27.7116")
+        db.execSQL("ALTER TABLE restaurant_tenants ADD COLUMN longitude REAL NOT NULL DEFAULT 85.3156")
+        db.execSQL("ALTER TABLE restaurant_tenants ADD COLUMN googleMapsUrl TEXT NOT NULL DEFAULT ''")
+      }
+    }
+
+    private val MIGRATION_8_9 = object : Migration(8, 9) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS subscription_plans (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, planName TEXT NOT NULL, billingDurationMonths INTEGER NOT NULL, priceNpr REAL NOT NULL, description TEXT NOT NULL, featuresList TEXT NOT NULL, isActive INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS restaurant_subscriptions (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, restaurantId INTEGER NOT NULL, planName TEXT NOT NULL, status TEXT NOT NULL, startDateMillis INTEGER NOT NULL, expiryDateMillis INTEGER NOT NULL, billingDurationMonths INTEGER NOT NULL, priceNpr REAL NOT NULL, autoRenew INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS subscription_payments (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, restaurantId INTEGER NOT NULL, restaurantName TEXT NOT NULL, planName TEXT NOT NULL, amountNpr REAL NOT NULL, billingDurationMonths INTEGER NOT NULL, paymentMethod TEXT NOT NULL, transactionReference TEXT NOT NULL, proofImageUrl TEXT NOT NULL, status TEXT NOT NULL, submittedAtMillis INTEGER NOT NULL, verifiedAtMillis INTEGER NOT NULL, adminNotes TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS subscription_invoices (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, invoiceNumber TEXT NOT NULL, restaurantId INTEGER NOT NULL, restaurantName TEXT NOT NULL, planName TEXT NOT NULL, amountNpr REAL NOT NULL, paymentMethod TEXT NOT NULL, issuedAtMillis INTEGER NOT NULL, expiryDateMillis INTEGER NOT NULL)")
       }
     }
 
@@ -60,7 +82,7 @@ abstract class ElvoraDatabase : RoomDatabase() {
                 ElvoraDatabase::class.java,
                 "elvora_database"
               )
-              .addMigrations(MIGRATION_6_7)
+              .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
               .fallbackToDestructiveMigration()
               .addCallback(ElvoraDatabaseCallback())
               .build()
@@ -75,6 +97,7 @@ abstract class ElvoraDatabase : RoomDatabase() {
         INSTANCE?.let { database ->
           CoroutineScope(Dispatchers.IO).launch {
             populateSeedData(database.elvoraDao(), database.saasDao(), database.qrDao())
+            populateSubscriptionSeedData(database.subscriptionDao(), database.saasDao())
           }
         }
       }
@@ -108,7 +131,10 @@ abstract class ElvoraDatabase : RoomDatabase() {
           subscriptionPlan = "Standard",
           subscriptionStatus = "Active",
           restaurantToken = rest1Token,
-          coverImageUrl = "res:img_restaurant_cover"
+          coverImageUrl = "res:img_restaurant_cover",
+          latitude = 27.7116,
+          longitude = 85.3156,
+          googleMapsUrl = "https://www.google.com/maps/search/?api=1&query=27.7116,85.3156"
         )
       )
       val rest2Id = saasDao.insertRestaurant(
@@ -124,7 +150,10 @@ abstract class ElvoraDatabase : RoomDatabase() {
           subscriptionPlan = "Professional",
           subscriptionStatus = "Active",
           restaurantToken = rest2Token,
-          coverImageUrl = "res:img_restaurant_cover"
+          coverImageUrl = "res:img_restaurant_cover",
+          latitude = 28.2096,
+          longitude = 83.9595,
+          googleMapsUrl = "https://www.google.com/maps/search/?api=1&query=28.2096,83.9595"
         )
       )
 
@@ -318,6 +347,77 @@ abstract class ElvoraDatabase : RoomDatabase() {
       )
       qrDao.insertScanLog(QrScanLogEntity(restaurantId = rest1Id, qrCodeId = 1L, tableNumber = "T-01", qrType = "TABLE", scannedAt = now - 25L * 60_000L))
       qrDao.insertScanLog(QrScanLogEntity(restaurantId = rest1Id, qrCodeId = 2L, tableNumber = "T-02", qrType = "TABLE", scannedAt = now - 8L * 60_000L))
+    }
+
+    suspend fun populateSubscriptionSeedData(subDao: SubscriptionDao, saasDao: SaasDao) {
+      val standard = subDao.getPlanByName("Standard")
+      if (standard == null) {
+        subDao.insertPlan(
+          SubscriptionPlanEntity(
+            planName = "Standard",
+            billingDurationMonths = 6,
+            priceNpr = 6580.0,
+            description = "Essential POS, QR Digital Menu, Inventory & KDS",
+            featuresList = "POS, QR Digital Menu, Inventory Management, KDS, Tables, Staff, Basic Reports",
+            isActive = true
+          )
+        )
+        subDao.insertPlan(
+          SubscriptionPlanEntity(
+            planName = "Standard 12M",
+            billingDurationMonths = 12,
+            priceNpr = 11999.0,
+            description = "Complete Standard Suite for 1 Year (Save 25%)",
+            featuresList = "POS, QR Digital Menu, Inventory Management, KDS, Tables, Staff, Basic Reports",
+            isActive = true
+          )
+        )
+        subDao.insertPlan(
+          SubscriptionPlanEntity(
+            planName = "Advanced",
+            billingDurationMonths = 12,
+            priceNpr = 19999.0,
+            description = "Advanced Multi-Branch, AI Analytics, Advanced Waste Tracking & Priority Support",
+            featuresList = "All Standard Features, Multi-Branch Management, AI Analytics & Insights, Advanced Recipe & Waste Tracking, Priority Support",
+            isActive = true
+          )
+        )
+      }
+
+      val existingSub = subDao.getSubscriptionForRestaurant(1L)
+      if (existingSub == null) {
+        val now = System.currentTimeMillis()
+        val fifteenDays = 15L * 24L * 60L * 60L * 1000L
+        subDao.insertSubscription(
+          RestaurantSubscriptionEntity(
+            restaurantId = 1L,
+            planName = "Free Trial",
+            status = "Free Trial",
+            startDateMillis = now,
+            expiryDateMillis = now + fifteenDays,
+            billingDurationMonths = 0,
+            priceNpr = 0.0,
+            autoRenew = false
+          )
+        )
+      }
+      val existingSub2 = subDao.getSubscriptionForRestaurant(2L)
+      if (existingSub2 == null) {
+        val now = System.currentTimeMillis()
+        val fifteenDays = 15L * 24L * 60L * 60L * 1000L
+        subDao.insertSubscription(
+          RestaurantSubscriptionEntity(
+            restaurantId = 2L,
+            planName = "Free Trial",
+            status = "Free Trial",
+            startDateMillis = now,
+            expiryDateMillis = now + fifteenDays,
+            billingDurationMonths = 0,
+            priceNpr = 0.0,
+            autoRenew = false
+          )
+        )
+      }
     }
   }
 }

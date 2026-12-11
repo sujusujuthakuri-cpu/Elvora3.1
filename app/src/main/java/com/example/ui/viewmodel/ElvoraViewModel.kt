@@ -18,6 +18,7 @@ import com.example.audio.SoundSettingsPreferences
 import com.example.audio.SoundSettingsState
 import com.example.audio.ActiveOrderNotification
 import com.example.data.*
+import com.example.location.GoogleMapsLocationHelper
 import com.example.server.ElvoraLocalMenuServer
 import com.example.server.LocalNetworkInfo
 import com.example.server.QrServerUrlHelper
@@ -26,6 +27,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Immutable
 data class NotificationAlertsSummary(
@@ -80,14 +82,13 @@ sealed class ElvoraScreen {
   object Settings : ElvoraScreen()
   object Support : ElvoraScreen()
   object Profile : ElvoraScreen()
+  object Subscription : ElvoraScreen()
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ElvoraViewModel(application: Application) : AndroidViewModel(application) {
-  private val repository: ElvoraRepository
   private val soundPrefs = SoundSettingsPreferences(application)
   private val soundEngine = ElvoraSoundNotificationEngine(application)
-  private val localMenuServer: ElvoraLocalMenuServer
   private val viewModelStartTime = System.currentTimeMillis()
 
   private val _soundSettings = MutableStateFlow(soundPrefs.load())
@@ -115,6 +116,13 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
 
   private val _customServerBaseUrl = MutableStateFlow("")
   val customServerBaseUrl: StateFlow<String> = _customServerBaseUrl.asStateFlow()
+
+  private val db = ElvoraDatabase.getDatabase(application)
+  private val repository = ElvoraRepository(db.elvoraDao(), db.saasDao(), db.qrDao(), db.subscriptionDao())
+  private val localMenuServer = ElvoraLocalMenuServer(application, repository) { info, port ->
+    _localNetworkInfo.value = info
+    _localServerPort.value = port
+  }
 
   fun dismissActiveNotification() {
     _activeOrderNotification.value = null
@@ -163,22 +171,45 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   private var posWatcherInitialized = false
   private val knownPosOrderStatuses = mutableMapOf<Long, String>()
 
-  init {
-    val db = ElvoraDatabase.getDatabase(application)
-    repository = ElvoraRepository(db.elvoraDao(), db.saasDao(), db.qrDao())
-    localMenuServer = ElvoraLocalMenuServer(application, repository) { info, port ->
-      _localNetworkInfo.value = info
-      _localServerPort.value = port
-    }
-    localMenuServer.start()
-    soundEngine.updateSettings(_soundSettings.value)
-    startRealTimeOrderSoundWatchers()
-  }
+  // Pending Onboarding State (initialized before init and flows)
+  var pendingVerificationEmail by mutableStateOf("client@restaurant.com")
+    private set
+  var pendingOtp by mutableStateOf("4829")
+    private set
+  private var pendingUserId by mutableStateOf(0L)
+  private var pendingRestaurantId by mutableStateOf(0L)
 
-  override fun onCleared() {
-    super.onCleared()
-    localMenuServer.stop()
-    soundEngine.shutdown()
+  // Customer-Facing QR Menu State (initialized before init and flows)
+  var customerRestaurant by mutableStateOf<RestaurantTenantEntity?>(null)
+    private set
+  var customerQrCode by mutableStateOf<RestaurantQrCodeEntity?>(null)
+    private set
+  var customerQrSettings by mutableStateOf<QrOrderingSettingsEntity?>(null)
+    private set
+  var customerActiveSession by mutableStateOf<DiningSessionEntity?>(null)
+    private set
+  var customerSubView by mutableStateOf<CustomerSubScreen>(CustomerSubScreen.Menu)
+    private set
+  var customerCart by mutableStateOf<List<CustomerCartLine>>(emptyList())
+    private set
+  var customerPromoCode by mutableStateOf("")
+    private set
+  var customerDiscountAmount by mutableDoubleStateOf(0.0)
+    private set
+  var activeCustomerOrderId by mutableStateOf<Long?>(null)
+    private set
+  var isPlacingCustomerOrder by mutableStateOf(false)
+    private set
+  var customerOrderError by mutableStateOf<String?>(null)
+    private set
+  var lastPlacedCustomerOrder by mutableStateOf<CustomerOrderEntity?>(null)
+    private set
+
+  var showLaunchSplash by mutableStateOf(true)
+    private set
+
+  fun dismissLaunchSplash() {
+    showLaunchSplash = false
   }
 
   var saasAuthScreen by mutableStateOf<SaasAuthScreen>(SaasAuthScreen.Landing)
@@ -306,6 +337,16 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   var activeRestaurantName by mutableStateOf("ELVORA Fine Dining & Bar")
     private set
   var activeRestaurantCity by mutableStateOf("Kathmandu")
+    private set
+  var activeRestaurantPhone by mutableStateOf("9841234567")
+    private set
+  var activeRestaurantAddress by mutableStateOf("Durbar Marg, Kathmandu")
+    private set
+  var activeRestaurantLatitude by mutableDoubleStateOf(27.7116)
+    private set
+  var activeRestaurantLongitude by mutableDoubleStateOf(85.3156)
+    private set
+  var activeRestaurantMapsUrl by mutableStateOf("https://www.google.com/maps/search/?api=1&query=27.7116,85.3156")
     private set
   var activeRestaurantPlan by mutableStateOf("Standard")
     private set
@@ -610,14 +651,6 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     )
   }
 
-  // Pending Onboarding State
-  var pendingVerificationEmail by mutableStateOf("client@restaurant.com")
-    private set
-  var pendingOtp by mutableStateOf("4829")
-    private set
-  private var pendingUserId by mutableStateOf(0L)
-  private var pendingRestaurantId by mutableStateOf(0L)
-
   // Multi-Tenant Scoped Restaurant Flows (SQL-filtered & lifecycle-scoped)
   val tables: StateFlow<List<TableEntity>> =
     snapshotFlow { activeRestaurantId }
@@ -660,6 +693,28 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
 
   val allUsers: StateFlow<List<TenantUserEntity>> =
     repository.allUsers.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  // SaaS Subscription & Payment Flows
+  val allPlans: StateFlow<List<SubscriptionPlanEntity>> =
+    repository.allSubscriptionPlans.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val allSubscriptions: StateFlow<List<RestaurantSubscriptionEntity>> =
+    repository.allSubscriptions.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val allSubscriptionPayments: StateFlow<List<SubscriptionPaymentEntity>> =
+    repository.allSubscriptionPayments.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  fun getSubscriptionForActiveRestaurant(): Flow<RestaurantSubscriptionEntity?> =
+    snapshotFlow { activeRestaurantId }
+      .flatMapLatest { restId -> repository.getSubscriptionFlow(restId) }
+
+  fun getPaymentsForActiveRestaurant(): Flow<List<SubscriptionPaymentEntity>> =
+    snapshotFlow { activeRestaurantId }
+      .flatMapLatest { restId -> repository.getPaymentsForRestaurant(restId) }
+
+  fun getInvoicesForActiveRestaurant(): Flow<List<SubscriptionInvoiceEntity>> =
+    snapshotFlow { activeRestaurantId }
+      .flatMapLatest { restId -> repository.getInvoicesForRestaurant(restId) }
 
   // QR Management & Customer Ordering Flows (multi-tenant scoped to activeRestaurantId)
   val allAvailableQrCodes: StateFlow<List<RestaurantQrCodeEntity>> =
@@ -734,32 +789,6 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       .distinctUntilChanged()
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), NotificationAlertsSummary())
 
-  // --- Customer-Facing QR Menu State (strictly isolated to scanned restaurant!) ---
-  var customerRestaurant by mutableStateOf<RestaurantTenantEntity?>(null)
-    private set
-  var customerQrCode by mutableStateOf<RestaurantQrCodeEntity?>(null)
-    private set
-  var customerQrSettings by mutableStateOf<QrOrderingSettingsEntity?>(null)
-    private set
-  var customerActiveSession by mutableStateOf<DiningSessionEntity?>(null)
-    private set
-  var customerSubView by mutableStateOf<CustomerSubScreen>(CustomerSubScreen.Menu)
-    private set
-  var customerCart by mutableStateOf<List<CustomerCartLine>>(emptyList())
-    private set
-  var customerPromoCode by mutableStateOf("")
-    private set
-  var customerDiscountAmount by mutableDoubleStateOf(0.0)
-    private set
-  var activeCustomerOrderId by mutableStateOf<Long?>(null)
-    private set
-  var isPlacingCustomerOrder by mutableStateOf(false)
-    private set
-  var customerOrderError by mutableStateOf<String?>(null)
-    private set
-  var lastPlacedCustomerOrder by mutableStateOf<CustomerOrderEntity?>(null)
-    private set
-
   val customerMenuItems: StateFlow<List<MenuItemEntity>> =
     snapshotFlow { customerRestaurant?.id }
       .flatMapLatest { restId ->
@@ -788,6 +817,28 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
         else repository.getActiveCustomerOrdersForTable(restId, tblNum)
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  init {
+    localMenuServer.start()
+    soundEngine.updateSettings(_soundSettings.value)
+    startRealTimeOrderSoundWatchers()
+    val initialRestId = activeRestaurantId
+    viewModelScope.launch {
+      try {
+        val rest = withContext(Dispatchers.IO) {
+          repository.getRestaurantById(initialRestId)
+        }
+        rest?.let { applyRestaurantToSession(it) }
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  override fun onCleared() {
+    super.onCleared()
+    localMenuServer.stop()
+    soundEngine.shutdown()
+  }
 
   fun openCustomerSubView(sub: CustomerSubScreen) {
     customerOrderError = null
@@ -1158,25 +1209,57 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     city: String,
     address: String,
     currency: String,
+    latitude: Double = 27.7116,
+    longitude: Double = 85.3156,
+    googleMapsUrl: String = "",
     onResult: () -> Unit
   ) {
     viewModelScope.launch {
       val ownerId = if (pendingUserId > 0) pendingUserId else currentUserId
       val slug = name.trim().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(16).ifBlank { "elvora" }
+      val cleanPhone = phone.trim().ifBlank { currentUserPhone }
+      val cleanCity = city.trim().ifBlank { "Kathmandu" }
+      val cleanAddress = address.trim()
+      val parsedCoords = GoogleMapsLocationHelper.parseCoordinatesFromGoogleMapsUrl(googleMapsUrl)
+      val finalLat = parsedCoords?.first ?: latitude
+      val finalLng = parsedCoords?.second ?: longitude
+      val finalMapsUrl = GoogleMapsLocationHelper.buildGoogleMapsUrl(
+        latitude = finalLat,
+        longitude = finalLng,
+        query = listOf(cleanAddress, cleanCity).filter { it.isNotBlank() }.joinToString(", "),
+        customUrl = googleMapsUrl
+      )
       val newId = repository.insertRestaurant(
         RestaurantTenantEntity(
           ownerId = ownerId,
           restaurantName = name.trim(),
           restaurantType = type.trim().ifBlank { "Restaurant" },
-          phone = phone.trim().ifBlank { currentUserPhone },
+          phone = cleanPhone,
           email = email.trim().ifBlank { currentUserEmail },
-          city = city.trim().ifBlank { "Kathmandu" },
-          address = address.trim(),
+          city = cleanCity,
+          address = cleanAddress,
           currency = currency.trim().ifBlank { "NPR (Rs.)" },
           subscriptionPlan = "Standard",
           subscriptionStatus = "Active",
           restaurantToken = "$slug-${(100..999).random()}",
-          coverImageUrl = "res:img_restaurant_cover"
+          coverImageUrl = "res:img_restaurant_cover",
+          latitude = finalLat,
+          longitude = finalLng,
+          googleMapsUrl = finalMapsUrl
+        )
+      )
+      val now = System.currentTimeMillis()
+      val fifteenDays = 15L * 24L * 60L * 60L * 1000L
+      repository.insertSubscription(
+        RestaurantSubscriptionEntity(
+          restaurantId = newId,
+          planName = "Free Trial",
+          status = "Free Trial",
+          startDateMillis = now,
+          expiryDateMillis = now + fifteenDays,
+          billingDurationMonths = 0,
+          priceNpr = 0.0,
+          autoRenew = false
         )
       )
       repository.saveQrDesign(DemoDataProvider.demoQrDesign(newId, name.trim()))
@@ -1184,7 +1267,12 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       pendingRestaurantId = newId
       activeRestaurantId = newId
       activeRestaurantName = name.trim()
-      activeRestaurantCity = city.trim().ifBlank { "Kathmandu" }
+      activeRestaurantCity = cleanCity
+      activeRestaurantPhone = cleanPhone
+      activeRestaurantAddress = cleanAddress
+      activeRestaurantLatitude = finalLat
+      activeRestaurantLongitude = finalLng
+      activeRestaurantMapsUrl = finalMapsUrl
       currencyLabel = currency.trim().ifBlank { "NPR (Rs.)" }
       currencySymbol = if (currencyLabel.contains("USD")) "$" else "Rs."
       saasAuthScreen = SaasAuthScreen.SubscriptionPlan
@@ -1199,9 +1287,211 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       if (rest != null) {
         repository.updateRestaurant(rest.copy(subscriptionPlan = plan, subscriptionStatus = "Active"))
       }
+      val sub = repository.getSubscriptionForRestaurantOnce(activeRestaurantId)
+      val now = System.currentTimeMillis()
+      val durationMonths = if (plan.contains("12M") || plan.contains("12 Month")) 12 else if (plan.contains("6") || plan == "Standard") 6 else 0
+      val durationDays = if (durationMonths > 0) durationMonths * 30L else 15L
+      val expiry = now + (durationDays * 24L * 60L * 60L * 1000L)
+      val updatedStatus = if (plan == "Free Trial") "Free Trial" else if (plan.contains("Advanced")) "Active – Advanced" else "Active – Standard"
+
+      if (sub != null) {
+        repository.updateSubscription(
+          sub.copy(
+            planName = plan,
+            status = updatedStatus,
+            expiryDateMillis = expiry,
+            billingDurationMonths = durationMonths
+          )
+        )
+      } else {
+        repository.insertSubscription(
+          RestaurantSubscriptionEntity(
+            restaurantId = activeRestaurantId,
+            planName = plan,
+            status = updatedStatus,
+            startDateMillis = now,
+            expiryDateMillis = expiry,
+            billingDurationMonths = durationMonths
+          )
+        )
+      }
       currentScreen = ElvoraScreen.Dashboard
       saasAuthScreen = SaasAuthScreen.MainApp
-      showMessage("Workspace activated on $plan plan!")
+      showMessage("ALVORAZ workspace activated on $plan plan!")
+    }
+  }
+
+  fun submitSubscriptionPayment(
+    planName: String,
+    amountNpr: Double,
+    durationMonths: Int,
+    paymentMethod: String,
+    transactionRef: String
+  ) {
+    viewModelScope.launch {
+      val now = System.currentTimeMillis()
+      val payment = SubscriptionPaymentEntity(
+        restaurantId = activeRestaurantId,
+        restaurantName = activeRestaurantName,
+        planName = planName,
+        amountNpr = amountNpr,
+        billingDurationMonths = durationMonths,
+        paymentMethod = paymentMethod,
+        transactionReference = transactionRef,
+        status = "Pending",
+        submittedAtMillis = now,
+        adminNotes = "Submitted via mobile checkout ($paymentMethod)"
+      )
+      repository.insertPayment(payment)
+      showMessage("Payment of NPR %,.0f submitted for verification!".format(amountNpr))
+    }
+  }
+
+  fun approveSubscriptionPayment(payment: SubscriptionPaymentEntity, adminNotes: String = "Verified & Approved") {
+    viewModelScope.launch {
+      val now = System.currentTimeMillis()
+      val currentSub = repository.getSubscriptionForRestaurantOnce(payment.restaurantId)
+      val baseTime = if (currentSub != null && currentSub.expiryDateMillis > now) {
+        currentSub.expiryDateMillis
+      } else {
+        now
+      }
+      val durationDays = if (payment.billingDurationMonths > 0) payment.billingDurationMonths * 30L else 30L
+      val newExpiry = baseTime + (durationDays * 24L * 60L * 60L * 1000L)
+
+      repository.updatePayment(
+        payment.copy(
+          status = "Approved",
+          verifiedAtMillis = now,
+          adminNotes = adminNotes
+        )
+      )
+
+      val targetStatus = if (payment.planName.contains("Advanced", ignoreCase = true)) "Active – Advanced" else "Active – Standard"
+      val updatedSub = (currentSub ?: RestaurantSubscriptionEntity(
+        restaurantId = payment.restaurantId,
+        planName = payment.planName,
+        status = targetStatus,
+        startDateMillis = now,
+        expiryDateMillis = newExpiry
+      )).copy(
+        planName = payment.planName,
+        status = targetStatus,
+        expiryDateMillis = newExpiry,
+        billingDurationMonths = payment.billingDurationMonths,
+        priceNpr = payment.amountNpr
+      )
+
+      if (currentSub != null) {
+        repository.updateSubscription(updatedSub)
+      } else {
+        repository.insertSubscription(updatedSub)
+      }
+
+      repository.insertInvoice(
+        SubscriptionInvoiceEntity(
+          invoiceNumber = "INV-ALV-${(10000..99999).random()}",
+          restaurantId = payment.restaurantId,
+          restaurantName = payment.restaurantName,
+          planName = payment.planName,
+          amountNpr = payment.amountNpr,
+          paymentMethod = payment.paymentMethod,
+          issuedAtMillis = now,
+          expiryDateMillis = newExpiry
+        )
+      )
+
+      val rest = repository.getRestaurantById(payment.restaurantId)
+      if (rest != null) {
+        repository.updateRestaurant(
+          rest.copy(
+            subscriptionPlan = payment.planName,
+            subscriptionStatus = "Active"
+          )
+        )
+      }
+
+      if (payment.restaurantId == activeRestaurantId) {
+        activeRestaurantPlan = payment.planName
+      }
+
+      showMessage("Payment of NPR %,.0f approved for ${payment.restaurantName}!".format(payment.amountNpr))
+    }
+  }
+
+  fun rejectSubscriptionPayment(payment: SubscriptionPaymentEntity, reason: String = "Verification failed") {
+    viewModelScope.launch {
+      val now = System.currentTimeMillis()
+      repository.updatePayment(
+        payment.copy(
+          status = "Rejected",
+          verifiedAtMillis = now,
+          adminNotes = reason
+        )
+      )
+      showMessage("Payment #${payment.id} rejected: $reason")
+    }
+  }
+
+  fun extendTrial(restaurantId: Long, additionalDays: Int) {
+    viewModelScope.launch {
+      val now = System.currentTimeMillis()
+      val currentSub = repository.getSubscriptionForRestaurantOnce(restaurantId)
+      val baseTime = if (currentSub != null && currentSub.expiryDateMillis > now) {
+        currentSub.expiryDateMillis
+      } else {
+        now
+      }
+      val extraMillis = additionalDays.toLong() * 24L * 60L * 60L * 1000L
+      val newExpiry = baseTime + extraMillis
+
+      val updatedSub = (currentSub ?: RestaurantSubscriptionEntity(
+        restaurantId = restaurantId,
+        planName = "Free Trial",
+        status = "Free Trial",
+        startDateMillis = now,
+        expiryDateMillis = newExpiry
+      )).copy(
+        status = "Free Trial",
+        expiryDateMillis = newExpiry
+      )
+
+      if (currentSub != null) {
+        repository.updateSubscription(updatedSub)
+      } else {
+        repository.insertSubscription(updatedSub)
+      }
+
+      val rest = repository.getRestaurantById(restaurantId)
+      if (rest != null) {
+        repository.updateRestaurant(rest.copy(subscriptionStatus = "Active"))
+      }
+
+      showMessage("Promotional trial extended by $additionalDays days!")
+    }
+  }
+
+  fun setRestaurantSubscriptionStatus(restaurantId: Long, newStatus: String, planName: String) {
+    viewModelScope.launch {
+      val currentSub = repository.getSubscriptionForRestaurantOnce(restaurantId)
+      if (currentSub != null) {
+        repository.updateSubscription(
+          currentSub.copy(
+            status = newStatus,
+            planName = planName
+          )
+        )
+      }
+      val rest = repository.getRestaurantById(restaurantId)
+      if (rest != null) {
+        repository.updateRestaurant(
+          rest.copy(
+            subscriptionStatus = if (newStatus.startsWith("Active")) "Active" else newStatus,
+            subscriptionPlan = planName
+          )
+        )
+      }
+      showMessage("Updated subscription to $newStatus ($planName)")
     }
   }
 
@@ -1254,13 +1544,46 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     businessName: String,
     currency: String,
     taxInput: String,
-    pushEnabled: Boolean
+    pushEnabled: Boolean,
+    phone: String = activeRestaurantPhone,
+    address: String = activeRestaurantAddress,
+    city: String = activeRestaurantCity,
+    latitude: Double = activeRestaurantLatitude,
+    longitude: Double = activeRestaurantLongitude,
+    googleMapsUrl: String = activeRestaurantMapsUrl
   ) {
     viewModelScope.launch {
       val cleanName = businessName.trim().ifBlank { activeRestaurantName }
       val cleanCurr = currency.trim().ifBlank { currencyLabel }
+      val cleanPhone = phone.trim().ifBlank { activeRestaurantPhone }
+      val cleanAddress = address.trim().ifBlank { activeRestaurantAddress }
+      val cleanCity = city.trim().ifBlank { activeRestaurantCity }
       val parsedTax = taxInput.replace("%", "").replace("VAT", "", ignoreCase = true).trim().toDoubleOrNull() ?: taxRatePercent
+      val parsedCoords = GoogleMapsLocationHelper.parseCoordinatesFromGoogleMapsUrl(googleMapsUrl)
+      val finalLat = if (GoogleMapsLocationHelper.hasValidCoordinates(latitude, longitude)) {
+        latitude
+      } else {
+        parsedCoords?.first ?: activeRestaurantLatitude
+      }
+      val finalLng = if (GoogleMapsLocationHelper.hasValidCoordinates(latitude, longitude)) {
+        longitude
+      } else {
+        parsedCoords?.second ?: activeRestaurantLongitude
+      }
+      val finalMapsUrl = GoogleMapsLocationHelper.buildGoogleMapsUrl(
+        latitude = finalLat,
+        longitude = finalLng,
+        query = listOf(cleanAddress, cleanCity).filter { it.isNotBlank() }.joinToString(", "),
+        customUrl = googleMapsUrl
+      )
+
       activeRestaurantName = cleanName
+      activeRestaurantPhone = cleanPhone
+      activeRestaurantAddress = cleanAddress
+      activeRestaurantCity = cleanCity
+      activeRestaurantLatitude = finalLat
+      activeRestaurantLongitude = finalLng
+      activeRestaurantMapsUrl = finalMapsUrl
       currencyLabel = cleanCurr
       currencySymbol = when {
         cleanCurr.contains("USD", ignoreCase = true) || cleanCurr.contains("$") -> "$"
@@ -1272,11 +1595,24 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       notificationsEnabled = pushEnabled
       val rest = repository.getRestaurantById(activeRestaurantId)
       if (rest != null) {
-        repository.updateRestaurant(rest.copy(restaurantName = cleanName, currency = cleanCurr))
+        val updatedRest = rest.copy(
+          restaurantName = cleanName,
+          currency = cleanCurr,
+          phone = cleanPhone,
+          address = cleanAddress,
+          city = cleanCity,
+          latitude = finalLat,
+          longitude = finalLng,
+          googleMapsUrl = finalMapsUrl
+        )
+        repository.updateRestaurant(updatedRest)
+        if (customerRestaurant?.id == activeRestaurantId) {
+          customerRestaurant = updatedRest
+        }
       }
       val currentQrSettings = repository.getOrCreateQrSettings(activeRestaurantId)
       repository.saveQrSettings(currentQrSettings.copy(taxRatePercent = taxRatePercent))
-      showMessage("Settings & tax configuration saved.")
+      showMessage("Settings, location & custom number saved.")
     }
   }
 
@@ -1289,6 +1625,16 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     activeRestaurantId = restaurant.id
     activeRestaurantName = restaurant.restaurantName
     activeRestaurantCity = restaurant.city
+    activeRestaurantPhone = restaurant.phone
+    activeRestaurantAddress = restaurant.address
+    activeRestaurantLatitude = restaurant.latitude
+    activeRestaurantLongitude = restaurant.longitude
+    activeRestaurantMapsUrl = GoogleMapsLocationHelper.buildGoogleMapsUrl(
+      latitude = restaurant.latitude,
+      longitude = restaurant.longitude,
+      query = listOf(restaurant.address, restaurant.city).filter { it.isNotBlank() }.joinToString(", "),
+      customUrl = restaurant.googleMapsUrl
+    )
     activeRestaurantPlan = restaurant.subscriptionPlan
     currencyLabel = restaurant.currency
     currencySymbol = if (restaurant.currency.contains("USD", ignoreCase = true)) "$" else "Rs."
@@ -1648,6 +1994,13 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     isSuperAdmin = true
     currentScreen = ElvoraScreen.Dashboard
     saasAuthScreen = SaasAuthScreen.MainApp
+    viewModelScope.launch {
+      val activeRest = repository.getRestaurantById(activeRestaurantId)
+        ?: repository.getFirstRestaurant()
+      if (activeRest != null) {
+        applyRestaurantToSession(activeRest)
+      }
+    }
     loadMissingDemoData(showToast = false)
     showMessage("Loaded ELVORA Live Demo Workspace!")
   }

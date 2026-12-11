@@ -106,12 +106,12 @@ fun ElvoraTopAppBar(
       Row(verticalAlignment = Alignment.CenterVertically) {
         Image(
           painter = painterResource(id = R.drawable.ic_elvora_logo),
-          contentDescription = "ELVORA Logo",
+          contentDescription = "ALVORAZ Logo",
           modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp))
         )
         Spacer(modifier = Modifier.width(10.dp))
         Column {
-          Text("ELVORA", fontWeight = FontWeight.Bold, fontSize = 17.sp, letterSpacing = 1.5.sp)
+          Text("ALVORAZ", fontWeight = FontWeight.Bold, fontSize = 17.sp, letterSpacing = 1.5.sp)
           Text(title, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
       }
@@ -278,7 +278,7 @@ fun QuickActionBottomSheet(
       verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
       Text(
-        "ELVORA Quick Action Center",
+        "ALVORAZ Quick Action Center",
         fontWeight = FontWeight.Bold,
         fontSize = 18.sp,
         color = MaterialTheme.colorScheme.onSurface
@@ -388,7 +388,7 @@ fun GlobalSearchDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Search ELVORA", fontWeight = FontWeight.Bold) },
+    title = { Text("Search ALVORAZ", fontWeight = FontWeight.Bold) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(

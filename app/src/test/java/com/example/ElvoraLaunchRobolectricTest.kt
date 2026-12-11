@@ -1,0 +1,96 @@
+package com.example
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.ElvoraDatabase
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.concurrent.CopyOnWriteArrayList
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ElvoraLaunchRobolectricTest {
+
+  private var previousHandler: Thread.UncaughtExceptionHandler? = null
+  private val uncaughtErrors = CopyOnWriteArrayList<Throwable>()
+
+  @Before
+  fun captureUncaughtExceptions() {
+    uncaughtErrors.clear()
+    previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+      uncaughtErrors.add(throwable)
+      previousHandler?.uncaughtException(thread, throwable)
+    }
+  }
+
+  @After
+  fun restoreHandler() {
+    Thread.setDefaultUncaughtExceptionHandler(previousHandler)
+  }
+
+  @get:Rule
+  val composeRule = createAndroidComposeRule<MainActivity>()
+
+  @Test
+  fun `app launches splash and landing screen with zero uncaught exceptions`() {
+    composeRule.waitForIdle()
+    assertTrue(
+      "Uncaught exceptions occurred during startup: ${uncaughtErrors.joinToString { it.stackTraceToString() }}",
+      uncaughtErrors.isEmpty()
+    )
+
+    // Verify splash or landing renders ELVORA cleanly
+    assertTrue(composeRule.onAllNodesWithText("ELVORA").fetchSemanticsNodes().isNotEmpty())
+
+    // Tap splash if still visible to reveal landing screen
+    val splashNodes = composeRule.onAllNodesWithTag("elvora_splash_screen").fetchSemanticsNodes()
+    if (splashNodes.isNotEmpty()) {
+      composeRule.onNodeWithTag("elvora_splash_screen").performClick()
+      composeRule.waitForIdle()
+    }
+
+    composeRule.onNodeWithText("Manage Your Restaurant Smarter.").assertIsDisplayed()
+    composeRule.onNodeWithTag("landing_greeting_badge").assertIsDisplayed()
+    composeRule.onNodeWithText("Explore Live Demo (All Features)")
+      .performScrollTo()
+      .performClick()
+    composeRule.waitForIdle()
+
+    assertTrue(
+      "Uncaught exceptions occurred after entering demo workspace: ${uncaughtErrors.joinToString { it.stackTraceToString() }}",
+      uncaughtErrors.isEmpty()
+    )
+    composeRule.onNodeWithTag("search_top_button").assertIsDisplayed()
+    composeRule.onNodeWithTag("dashboard_greeting_text").assertIsDisplayed()
+    assertTrue(composeRule.onAllNodesWithText("Home").fetchSemanticsNodes().isNotEmpty())
+  }
+
+  @Test
+  fun `database opens and handles existing data cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = ElvoraDatabase.getDatabase(context)
+    runBlocking {
+      val first = db.saasDao().getFirstRestaurant()
+      assertNotNull(db)
+      assertTrue(first == null || first.restaurantName.isNotBlank())
+    }
+    assertTrue(uncaughtErrors.isEmpty())
+  }
+}

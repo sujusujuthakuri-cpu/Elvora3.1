@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -36,10 +37,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.*
+import com.example.location.GoogleMapsLocationHelper
 import com.example.ui.components.DishImage
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.CustomerSubScreen
 import com.example.ui.viewmodel.ElvoraViewModel
+import com.example.util.rememberLiveTimeGreeting
 
 private val CustomerBgColor = Color(0xFFF7F7F7)
 
@@ -63,6 +66,8 @@ fun CustomerQrMenuScreen(
   viewModel: ElvoraViewModel,
   onScanAnotherQr: (() -> Unit)? = null
 ) {
+  val context = LocalContext.current
+  val liveGreeting = rememberLiveTimeGreeting()
   val restaurant = viewModel.customerRestaurant
   val qrCode = viewModel.customerQrCode
   val settings = viewModel.customerQrSettings ?: DemoDataProvider.demoQrSettings()
@@ -261,9 +266,16 @@ fun CustomerQrMenuScreen(
             ) {
               Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(modifier = Modifier.size(34.dp).clip(CircleShape).background(ElvoraPrimary.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
-                  Icon(Icons.Default.RestaurantMenu, contentDescription = null, tint = ElvoraPrimary, modifier = Modifier.size(18.dp))
+                  Icon(liveGreeting.icon, contentDescription = liveGreeting.greeting, tint = ElvoraPrimary, modifier = Modifier.size(18.dp))
                 }
                 Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    "${liveGreeting.greeting}! • ${liveGreeting.formattedTime}",
+                    fontSize = 12.sp,
+                    color = ElvoraPrimary,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.testTag("customer_greeting_text")
+                  )
                   Text(
                     settings.welcomeMessage.ifBlank { "Welcome! Tap any dish to customize and order." },
                     fontSize = 12.sp,
@@ -272,6 +284,69 @@ fun CustomerQrMenuScreen(
                   )
                   if (!settings.selfOrderingEnabled) {
                     Text("View-Only Digital Menu Mode", fontSize = 11.sp, color = ElvoraPrimary, fontWeight = FontWeight.Bold)
+                  }
+                }
+              }
+            }
+
+            if (restaurant != null && (restaurant.address.isNotBlank() || restaurant.phone.isNotBlank())) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                Surface(
+                  shape = RoundedCornerShape(12.dp),
+                  color = Color.White,
+                  shadowElevation = 1.dp,
+                  modifier = Modifier
+                    .weight(1f)
+                    .clickable {
+                      GoogleMapsLocationHelper.openInGoogleMaps(
+                        context = context,
+                        latitude = restaurant.latitude,
+                        longitude = restaurant.longitude,
+                        label = restaurant.restaurantName,
+                        customUrl = restaurant.googleMapsUrl
+                      )
+                    }
+                    .testTag("customer_open_google_maps")
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                  ) {
+                    Icon(Icons.Default.Map, contentDescription = "Open Google Maps", tint = Color(0xFF1A73E8), modifier = Modifier.size(16.dp))
+                    Text(
+                      restaurant.address.ifBlank { restaurant.city },
+                      fontSize = 11.sp,
+                      fontWeight = FontWeight.SemiBold,
+                      color = ElvoraCharcoal,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.weight(1f)
+                    )
+                    Text("Map", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A73E8))
+                  }
+                }
+
+                if (restaurant.phone.isNotBlank()) {
+                  Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier
+                      .clickable { GoogleMapsLocationHelper.dialPhoneNumber(context, restaurant.phone) }
+                      .testTag("customer_call_restaurant")
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                      Icon(Icons.Default.Phone, contentDescription = "Call Restaurant", tint = ElvoraGreen, modifier = Modifier.size(15.dp))
+                      Text(restaurant.phone, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ElvoraGreen)
+                    }
                   }
                 }
               }

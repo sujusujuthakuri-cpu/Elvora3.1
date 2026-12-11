@@ -1,3 +1,9 @@
 <resources>
-    <string name="app_name">ELVORA</string>
+    <string name="app_name">ALVORAZ</string>
+    <string name="customization_location_title">My Location &amp; Google Map</string>
+    <string name="customization_number_title">Customization Number</string>
+    <string name="use_my_location">Use My GPS Location</string>
+    <string name="open_google_maps">Open in Google Maps</string>
+    <string name="call_number">Call Number</string>
+    <string name="location_permission_denied">Location permission denied. You can still enter your address or paste a Google Maps link.</string>
 </resources>

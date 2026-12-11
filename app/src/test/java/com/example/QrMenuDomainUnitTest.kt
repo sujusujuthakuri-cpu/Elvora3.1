@@ -230,4 +230,33 @@ class QrMenuDomainUnitTest {
     assertEquals(350.0, edited.price, 0.01)
     assertTrue(edited.imageUrl.endsWith("dish_2.jpg"))
   }
+
+  @Test
+  fun `google maps helper parses share links builds map urls and validates custom phone`() {
+    val helper = com.example.location.GoogleMapsLocationHelper
+
+    val fromShare = helper.parseCoordinatesFromGoogleMapsUrl("https://www.google.com/maps/@27.71165,85.31562,17z")
+    assertNotNull(fromShare)
+    assertEquals(27.71165, fromShare!!.first, 0.0001)
+    assertEquals(85.31562, fromShare.second, 0.0001)
+
+    val fromQuery = helper.parseCoordinatesFromGoogleMapsUrl("https://www.google.com/maps/search/?api=1&query=28.2096,83.9595")
+    assertNotNull(fromQuery)
+    assertEquals(28.2096, fromQuery!!.first, 0.0001)
+    assertEquals(83.9595, fromQuery.second, 0.0001)
+
+    val fromPlain = helper.parseCoordinatesFromGoogleMapsUrl("27.7000, 85.3333")
+    assertNotNull(fromPlain)
+    assertEquals(27.7000, fromPlain!!.first, 0.0001)
+
+    val builtUrl = helper.buildGoogleMapsUrl(27.7116, 85.3156, "Durbar Marg")
+    assertEquals("https://www.google.com/maps/search/?api=1&query=27.711600,85.315600", builtUrl)
+
+    val geoUri = helper.buildGeoUri(27.7116, 85.3156, "ELVORA")
+    assertTrue(geoUri.startsWith("geo:27.711600,85.315600?q=27.711600,85.315600("))
+
+    assertTrue(helper.isValidPhoneNumber("+977 9841234567"))
+    assertEquals("+9779841234567", helper.sanitizePhoneNumber("+977 984-123-4567"))
+    assertFalse(helper.isValidPhoneNumber("123"))
+  }
 }

@@ -4,58 +4,56 @@ import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-
-private val DarkColorScheme =
-  darkColorScheme(
-    primary = ElvoraPrimary,
-    onPrimary = Color.White,
-    secondary = ElvoraCharcoal,
-    onSecondary = Color.White,
-    background = Color(0xFF121212),
-    surface = Color(0xFF1E1E1E),
-    onBackground = Color(0xFFF3F4F6),
-    onSurface = Color(0xFFF3F4F6)
-  )
-
-private val LightColorScheme =
-  lightColorScheme(
-    primary = ElvoraPrimary,
-    onPrimary = Color.White,
-    secondary = ElvoraCharcoal,
-    onSecondary = Color.White,
-    background = ElvoraBackgroundLight,
-    surface = ElvoraSurfaceLight,
-    onBackground = ElvoraCharcoal,
-    onSurface = ElvoraCharcoal,
-    outline = ElvoraBorderColor
-  )
 
 @Composable
 fun ElvoraTheme(
   darkTheme: Boolean = isSystemInDarkTheme(),
-  dynamicColor: Boolean = false, // Default to brand ELVORA colors
+  dynamicColor: Boolean = false,
   content: @Composable () -> Unit,
 ) {
-  val colorScheme =
-    when {
-      dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-        val context = LocalContext.current
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-      }
-      darkTheme -> DarkColorScheme
-      else -> LightColorScheme
-    }
+  val mode = AlvorazThemeManager.themeMode
+  val isDark = when (mode) {
+    ThemeModeOption.LIGHT -> false
+    ThemeModeOption.DARK -> true
+    ThemeModeOption.SYSTEM -> darkTheme
+  }
+
+  val colorScheme = if (isDark) {
+    darkColorScheme(
+      primary = DarkGoldAccent,
+      onPrimary = DarkBg,
+      secondary = DarkTerracottaAccent,
+      onSecondary = DarkPrimaryText,
+      background = DarkBg,
+      surface = DarkCardBg,
+      onBackground = DarkPrimaryText,
+      onSurface = DarkPrimaryText,
+      outline = DarkBorder,
+      primaryContainer = DarkElevatedSurface,
+      onPrimaryContainer = DarkPrimaryText
+    )
+  } else {
+    lightColorScheme(
+      primary = LightPrimaryButton,
+      onPrimary = LightBg,
+      secondary = LightFoodCategory,
+      onSecondary = LightBg,
+      background = LightBg,
+      surface = LightContent,
+      onBackground = LightPrimaryText,
+      onSurface = LightPrimaryText,
+      outline = LightBorder,
+      primaryContainer = LightSecondaryCard,
+      onPrimaryContainer = LightPrimaryText
+    )
+  }
 
   MaterialTheme(colorScheme = colorScheme, typography = Typography, content = content)
 }
 
-// Backward compatibility alias
 @Composable
 fun MyApplicationTheme(
   darkTheme: Boolean = isSystemInDarkTheme(),

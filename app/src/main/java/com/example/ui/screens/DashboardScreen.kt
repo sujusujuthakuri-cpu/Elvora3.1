@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -19,20 +20,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.location.GoogleMapsLocationHelper
 import com.example.ui.components.DishImage
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ElvoraScreen
 import com.example.ui.viewmodel.ElvoraViewModel
+import com.example.util.rememberLiveTimeGreeting
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun DashboardScreen(viewModel: ElvoraViewModel) {
+  val context = LocalContext.current
   val orders by viewModel.orders.collectAsStateWithLifecycle()
   val inventory by viewModel.inventory.collectAsStateWithLifecycle()
   val transactions by viewModel.transactions.collectAsStateWithLifecycle()
@@ -105,14 +113,7 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
     }
   }
 
-  val (greetingText, greetingIcon) = remember {
-    val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-    when {
-      hour < 12 -> "Good Morning" to Icons.Default.WbSunny
-      hour < 17 -> "Good Afternoon" to Icons.Default.LightMode
-      else -> "Good Evening" to Icons.Default.NightsStay
-    }
-  }
+  val liveGreeting = rememberLiveTimeGreeting()
 
   LazyColumn(
     modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp),
@@ -133,14 +134,46 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
           ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
               Box(
-                modifier = Modifier.size(40.dp).clip(CircleShape).background(ElvoraPrimary.copy(alpha = 0.22f)),
+                modifier = Modifier.size(40.dp).clip(CircleShape).background(liveGreeting.accentColor.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center
               ) {
-                Icon(greetingIcon, contentDescription = greetingText, tint = ElvoraYellow, modifier = Modifier.size(22.dp))
+                Icon(liveGreeting.icon, contentDescription = liveGreeting.greeting, tint = liveGreeting.accentColor, modifier = Modifier.size(22.dp))
               }
               Column {
-                Text("$greetingText, ${viewModel.currentUserName}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text("${viewModel.activeRestaurantName} • ${viewModel.activeRestaurantCity}", color = Color.LightGray, fontSize = 12.sp)
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                  Text(
+                    "${liveGreeting.greeting}, ${viewModel.currentUserName}",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).testTag("dashboard_greeting_text")
+                  )
+                  Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = liveGreeting.accentColor.copy(alpha = 0.18f),
+                    modifier = Modifier.testTag("dashboard_live_time_badge")
+                  ) {
+                    Text(
+                      "${liveGreeting.formattedTime} Nepal",
+                      color = liveGreeting.accentColor,
+                      fontSize = 10.sp,
+                      fontWeight = FontWeight.Bold,
+                      modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                  }
+                }
+                Text(
+                  "${viewModel.activeRestaurantName} • ${viewModel.activeRestaurantAddress.ifBlank { viewModel.activeRestaurantCity }}",
+                  color = Color.LightGray,
+                  fontSize = 12.sp,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis
+                )
               }
             }
             IconButton(
@@ -148,6 +181,50 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
               modifier = Modifier.testTag("edit_dashboard_layout_button")
             ) {
               Icon(Icons.Default.Tune, contentDescription = "Edit Dashboard Layout", tint = Color.White)
+            }
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = Color.White.copy(alpha = 0.1f),
+              modifier = Modifier.clickable {
+                GoogleMapsLocationHelper.openInGoogleMaps(
+                  context = context,
+                  latitude = viewModel.activeRestaurantLatitude,
+                  longitude = viewModel.activeRestaurantLongitude,
+                  label = viewModel.activeRestaurantName,
+                  customUrl = viewModel.activeRestaurantMapsUrl
+                )
+              }
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+              ) {
+                Icon(Icons.Default.Map, contentDescription = "Open Google Maps", tint = Color(0xFF93C5FD), modifier = Modifier.size(14.dp))
+                Text("Google Map", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+              }
+            }
+
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = Color.White.copy(alpha = 0.1f),
+              modifier = Modifier.clickable { viewModel.navigateTo(ElvoraScreen.Settings) }
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+              ) {
+                Icon(Icons.Default.Phone, contentDescription = "Customize Number and Location", tint = ElvoraGreen, modifier = Modifier.size(14.dp))
+                Text(viewModel.activeRestaurantPhone, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+              }
             }
           }
 
@@ -219,6 +296,113 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
                 )
               }
             }
+          }
+        }
+      }
+    }
+
+    // ALVORAZ SaaS Subscription Status & Trial Countdown Banner
+    item {
+      val sub by viewModel.getSubscriptionForActiveRestaurant().collectAsStateWithLifecycle(initialValue = null)
+      val now = System.currentTimeMillis()
+      val expiryMillis = sub?.expiryDateMillis ?: (now + 15L * 24L * 60L * 60L * 1000L)
+      val remainingDays = ((expiryMillis - now) / (1000L * 60L * 60L * 24L)).coerceAtLeast(0L)
+      val isExpired = now > expiryMillis
+      val isTrial = sub?.status?.contains("Trial", ignoreCase = true) != false
+      val dateFormat = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
+
+      Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+          containerColor = when {
+            isExpired -> Color(0xFFEF4444).copy(alpha = 0.12f)
+            remainingDays <= 3L -> ElvoraTerracotta.copy(alpha = 0.12f)
+            remainingDays <= 7L -> ElvoraGold.copy(alpha = 0.12f)
+            else -> ElvoraForest.copy(alpha = 0.08f)
+          }
+        ),
+        border = BorderStroke(
+          1.dp,
+          when {
+            isExpired -> Color(0xFFEF4444)
+            remainingDays <= 3L -> ElvoraTerracotta
+            remainingDays <= 7L -> ElvoraGold
+            else -> ElvoraForest.copy(alpha = 0.3f)
+          }
+        ),
+        modifier = Modifier
+          .fillMaxWidth()
+          .clickable { viewModel.navigateTo(ElvoraScreen.Subscription) }
+          .testTag("dashboard_subscription_banner")
+      ) {
+        Row(
+          modifier = Modifier.padding(14.dp).fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Box(
+              modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(
+                  if (isExpired) Color(0xFFEF4444) else if (remainingDays <= 3L) ElvoraTerracotta else ElvoraGold
+                ),
+              contentAlignment = Alignment.Center
+            ) {
+              Icon(
+                if (isExpired) Icons.Default.Warning else Icons.Default.WorkspacePremium,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(20.dp)
+              )
+            }
+            Column {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                  if (isExpired) "Subscription Expired"
+                  else if (isTrial) "Free Trial: $remainingDays Days Remaining"
+                  else "${sub?.planName ?: "Standard"}: $remainingDays Days Left",
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 13.sp,
+                  color = if (isExpired) Color(0xFFEF4444) else ElvoraCharcoal
+                )
+                if (!isExpired && remainingDays in 1L..7L) {
+                  Surface(shape = RoundedCornerShape(4.dp), color = if (remainingDays <= 3) Color(0xFFEF4444) else ElvoraGold) {
+                    Text(
+                      if (remainingDays == 1L) "Expires Tomorrow" else "Expiring Soon",
+                      fontSize = 9.sp,
+                      color = Color.White,
+                      fontWeight = FontWeight.Bold,
+                      modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                  }
+                }
+              }
+              Text(
+                if (isExpired) "Your data is preserved safely. Renew to continue full access."
+                else "Valid until ${dateFormat.format(Date(expiryMillis))} • Tap to view plans & invoices",
+                fontSize = 11.sp,
+                color = ElvoraGrayText
+              )
+            }
+          }
+
+          Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = if (isExpired) Color(0xFFEF4444) else ElvoraForest
+          ) {
+            Text(
+              if (isExpired) "Renew" else "Upgrade",
+              color = Color.White,
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            )
           }
         }
       }

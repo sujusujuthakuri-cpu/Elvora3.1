@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
       LaunchedEffect(latestDeepLinkUrl) {
         val url = latestDeepLinkUrl
         if (!url.isNullOrBlank() && url.contains("/menu/", ignoreCase = true)) {
+          viewModel.dismissLaunchSplash()
           viewModel.scanQrAndOpenCustomerMenu(url)
           latestDeepLinkUrl = null
         }
@@ -79,6 +80,7 @@ class MainActivity : ComponentActivity() {
             "Settings" -> viewModel.navigateTo(ElvoraScreen.Settings)
             "Support" -> viewModel.navigateTo(ElvoraScreen.Support)
             "Profile" -> viewModel.navigateTo(ElvoraScreen.Profile)
+            "Subscription" -> viewModel.navigateTo(ElvoraScreen.Subscription)
             "AddIncome" -> showQuickIncomeDialog = true
             "AddExpense" -> showQuickExpenseDialog = true
             "AddPurchase" -> showQuickPurchaseDialog = true
@@ -89,10 +91,15 @@ class MainActivity : ComponentActivity() {
           when (saasScreen) {
             is SaasAuthScreen.Landing -> {
               LandingScreen(
+                viewModel = viewModel,
                 onRegisterClick = { viewModel.navigateSaas(SaasAuthScreen.Register) },
                 onLoginClick = { viewModel.navigateSaas(SaasAuthScreen.Login) },
                 onDemoClick = { viewModel.enterDemoWorkspace() },
-                onScanQrClick = { showQrScannerDialog = true }
+                onScanQrClick = { showQrScannerDialog = true },
+                onSelectPlanClick = { plan ->
+                  viewModel.selectSubscriptionPlan(plan)
+                },
+                onSuperAdminClick = { viewModel.navigateSaas(SaasAuthScreen.SuperAdmin) }
               )
             }
             is SaasAuthScreen.CustomerMenu -> {
@@ -186,6 +193,7 @@ class MainActivity : ComponentActivity() {
                   is ElvoraScreen.Settings -> "Settings"
                   is ElvoraScreen.Support -> "Support"
                   is ElvoraScreen.Profile -> "Profile"
+                  is ElvoraScreen.Subscription -> "My Subscription"
                 }
 
               val isRootTab =
@@ -259,6 +267,7 @@ class MainActivity : ComponentActivity() {
                     is ElvoraScreen.Settings -> SettingsScreen(viewModel)
                     is ElvoraScreen.Support -> SupportScreen(viewModel)
                     is ElvoraScreen.Profile -> ProfileScreen(viewModel)
+                    is ElvoraScreen.Subscription -> SubscriptionManagementScreen(viewModel)
                   }
                 }
 
@@ -361,6 +370,15 @@ class MainActivity : ComponentActivity() {
             viewModel = viewModel,
             modifier = Modifier.align(Alignment.BottomCenter)
           )
+
+          androidx.compose.animation.AnimatedVisibility(
+            visible = viewModel.showLaunchSplash && saasScreen is SaasAuthScreen.Landing,
+            exit = androidx.compose.animation.fadeOut(animationSpec = androidx.compose.animation.core.tween(320))
+          ) {
+            ElvoraLaunchSplashScreen(
+              onFinish = { viewModel.dismissLaunchSplash() }
+            )
+          }
         }
       }
     }

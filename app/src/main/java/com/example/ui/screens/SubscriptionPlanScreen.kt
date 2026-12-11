@@ -1,16 +1,22 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -23,57 +29,165 @@ fun SubscriptionPlanScreen(
   onBackClick: () -> Unit,
   onPlanSelected: (String) -> Unit
 ) {
-  var selectedPlan by remember { mutableStateOf("Standard") }
+  var selectedPlan by remember { mutableStateOf("Free Trial") }
 
   Scaffold(
     topBar = {
       TopAppBar(
-        title = { Text("Select Subscription Plan", fontWeight = FontWeight.Bold) },
+        title = {
+          Column {
+            Text("Select ALVORAZ Edition", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("Official Restaurant SaaS Pricing (Nepal)", fontSize = 11.sp, color = ElvoraGold)
+          }
+        },
         navigationIcon = {
           IconButton(onClick = onBackClick) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
           }
         },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+        colors = TopAppBarDefaults.topAppBarColors(
+          containerColor = MaterialTheme.colorScheme.surface,
+          titleContentColor = MaterialTheme.colorScheme.onSurface
+        )
       )
     },
     containerColor = MaterialTheme.colorScheme.background
   ) { padding ->
-    LazyColumn(modifier = Modifier.padding(padding).fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    LazyColumn(
+      modifier = Modifier
+        .padding(padding)
+        .fillMaxSize()
+        .padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
       item {
-        Text("Choose ELVORA Edition", fontWeight = FontWeight.Bold, fontSize = 22.sp)
-        Text("All standard features included. Scale as your restaurant grows.", fontSize = 13.sp, color = ElvoraGrayText)
+        Card(
+          shape = RoundedCornerShape(16.dp),
+          colors = CardDefaults.cardColors(containerColor = ElvoraForest),
+          elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+        ) {
+          Row(
+            modifier = Modifier.padding(18.dp).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+          ) {
+            Box(
+              modifier = Modifier
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(ElvoraGold.copy(alpha = 0.2f)),
+              contentAlignment = Alignment.Center
+            ) {
+              Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = ElvoraGold, modifier = Modifier.size(28.dp))
+            }
+            Column {
+              Text("Hospitality SaaS Architecture", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+              Text("All essential modules included. Upgrade or renew anytime.", color = ElvoraGold, fontSize = 12.sp)
+            }
+          }
+        }
+      }
+
+      // 1. 15-Day Free Trial Plan
+      item {
+        AlvorazPlanSelectionCard(
+          badge = "Zero Payment Required",
+          title = "ALVORAZ Standard — Free Trial",
+          duration = "15 Days Free",
+          priceFormatted = "NPR 0",
+          description = "Full platform access for 15 days. Single-use trial for new restaurants. Never deletes data upon expiration.",
+          features = listOf(
+            "Instant activation without payment",
+            "Full POS Billing & Live KDS",
+            "QR Digital Menu & Table Orders",
+            "Inventory & Recipe Tracking",
+            "Shift Handover & Financial Reports"
+          ),
+          isSelected = selectedPlan == "Free Trial",
+          onClick = { selectedPlan = "Free Trial" }
+        )
+      }
+
+      // 2. Standard 6 Months (NPR 6,580)
+      item {
+        AlvorazPlanSelectionCard(
+          badge = "Semi-Annual Billing",
+          title = "ALVORAZ Standard (6 Months)",
+          duration = "6 Months Validity",
+          priceFormatted = "NPR 6,580",
+          description = "Complete restaurant management package with continuous updates and automatic cloud backups.",
+          features = listOf(
+            "Complete POS, Tables & Quick Billing",
+            "Unlimited Table QR Menus & Mobile Scan",
+            "Ingredient & Low-Stock Alerts",
+            "Kitchen Display System (KDS)",
+            "Staff Roles & Audit Logs",
+            "Nepal Gateway Support (eSewa, Khalti, Fonepay)"
+          ),
+          isSelected = selectedPlan == "Standard",
+          onClick = { selectedPlan = "Standard" }
+        )
+      }
+
+      // 3. Standard 12 Months (NPR 11,999 - Best Value)
+      item {
+        AlvorazPlanSelectionCard(
+          badge = "Best Value — Save 25%",
+          badgeColor = ElvoraTerracotta,
+          title = "ALVORAZ Standard (12 Months)",
+          duration = "12 Months Validity (1 Year)",
+          priceFormatted = "NPR 11,999",
+          description = "Most popular annual plan for thriving restaurants and cafes across Nepal.",
+          features = listOf(
+            "Everything in Standard 6 Months",
+            "Full 365 Days Uninterrupted Service",
+            "Automatic Expiry Calculation & Reminders",
+            "Downloadable Tax Invoices & Payment Receipts",
+            "Priority Technical & WhatsApp Support"
+          ),
+          isSelected = selectedPlan == "Standard 12M",
+          onClick = { selectedPlan = "Standard 12M" }
+        )
+      }
+
+      // 4. Advanced 12 Months (NPR 19,999)
+      item {
+        AlvorazPlanSelectionCard(
+          badge = "Enterprise & Multi-Branch",
+          title = "ALVORAZ Advanced (12 Months)",
+          duration = "12 Months Validity",
+          priceFormatted = "NPR 19,999",
+          description = "For multi-outlet dining bars, fine restaurants and hotel resorts needing enterprise reporting.",
+          features = listOf(
+            "Everything in Standard 12 Months",
+            "Multi-Branch Central Management",
+            "Predictive Demand & Waste Analytics",
+            "Dedicated Account Manager",
+            "24/7 VIP Phone Support"
+          ),
+          isSelected = selectedPlan == "Advanced",
+          onClick = { selectedPlan = "Advanced" }
+        )
       }
 
       item {
-        PlanCard("Free Trial", "Rs. 0 / 14 days", "1 Restaurant, POS, 5 Tables, Basic Reports", selectedPlan == "Free Trial") {
-          selectedPlan = "Free Trial"
-        }
-      }
-      item {
-        PlanCard("Standard", "Rs. 2,500 / month", "Full POS, Inventory, KDS, Shift Handover, Waste Tracking", selectedPlan == "Standard") {
-          selectedPlan = "Standard"
-        }
-      }
-      item {
-        PlanCard("Professional", "Rs. 5,000 / month", "Multi-branch, Advanced Analytics, Priority Support", selectedPlan == "Professional") {
-          selectedPlan = "Professional"
-        }
-      }
-      item {
-        PlanCard("Enterprise", "Rs. 10,000 / month", "Unlimited branches, Dedicated Account Manager, Custom API", selectedPlan == "Enterprise") {
-          selectedPlan = "Enterprise"
-        }
-      }
-
-      item {
+        Spacer(modifier = Modifier.height(6.dp))
         Button(
           onClick = { onPlanSelected(selectedPlan) },
-          modifier = Modifier.fillMaxWidth().height(50.dp),
-          colors = ButtonDefaults.buttonColors(containerColor = ElvoraPrimary),
+          modifier = Modifier.fillMaxWidth().height(52.dp),
+          colors = ButtonDefaults.buttonColors(containerColor = ElvoraForest),
           shape = RoundedCornerShape(12.dp)
         ) {
-          Text("Proceed with $selectedPlan Plan", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Default.Check, contentDescription = null, tint = Color.White)
+            Text(
+              if (selectedPlan == "Free Trial") "Activate 15-Day Free Trial"
+              else "Select $selectedPlan & Proceed",
+              fontWeight = FontWeight.Bold,
+              color = Color.White,
+              fontSize = 15.sp
+            )
+          }
         }
       }
     }
@@ -81,21 +195,89 @@ fun SubscriptionPlanScreen(
 }
 
 @Composable
-fun PlanCard(title: String, price: String, features: String, isSelected: Boolean, onClick: () -> Unit) {
+fun AlvorazPlanSelectionCard(
+  badge: String,
+  badgeColor: Color = ElvoraGold,
+  title: String,
+  duration: String,
+  priceFormatted: String,
+  description: String,
+  features: List<String>,
+  isSelected: Boolean,
+  onClick: () -> Unit
+) {
   Card(
-    modifier = Modifier.fillMaxWidth().clickable { onClick() },
-    shape = RoundedCornerShape(14.dp),
-    colors = CardDefaults.cardColors(containerColor = if (isSelected) ElvoraPrimary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surface),
-    border = if (isSelected) BorderStroke(2.dp, ElvoraPrimary) else null,
-    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    modifier = Modifier
+      .fillMaxWidth()
+      .clickable { onClick() },
+    shape = RoundedCornerShape(16.dp),
+    colors = CardDefaults.cardColors(
+      containerColor = if (isSelected) ElvoraForest.copy(alpha = 0.05f) else MaterialTheme.colorScheme.surface
+    ),
+    border = BorderStroke(
+      width = if (isSelected) 2.dp else 1.dp,
+      color = if (isSelected) ElvoraForest else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    ),
+    elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 4.dp else 1.dp)
   ) {
-    Column(modifier = Modifier.padding(20.dp)) {
-      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(title, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-        Text(price, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ElvoraPrimary)
+    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Surface(
+          shape = RoundedCornerShape(20.dp),
+          color = badgeColor.copy(alpha = 0.15f)
+        ) {
+          Text(
+            text = badge,
+            color = badgeColor,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+          )
+        }
+        if (isSelected) {
+          Surface(
+            shape = CircleShape,
+            color = ElvoraForest,
+            modifier = Modifier.size(24.dp)
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+            }
+          }
+        }
       }
-      Spacer(modifier = Modifier.height(6.dp))
-      Text(features, fontSize = 13.sp, color = ElvoraGrayText)
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Bottom
+      ) {
+        Column {
+          Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ElvoraCharcoal)
+          Text(duration, fontSize = 12.sp, color = ElvoraSage, fontWeight = FontWeight.SemiBold)
+        }
+        Text(priceFormatted, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = ElvoraForest)
+      }
+
+      Text(description, fontSize = 12.sp, color = ElvoraGrayText, lineHeight = 16.sp)
+
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        features.forEach { feat ->
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            Icon(Icons.Default.Check, contentDescription = null, tint = ElvoraGreen, modifier = Modifier.size(14.dp))
+            Text(feat, fontSize = 12.sp, color = ElvoraCharcoal)
+          }
+        }
+      }
     }
   }
 }

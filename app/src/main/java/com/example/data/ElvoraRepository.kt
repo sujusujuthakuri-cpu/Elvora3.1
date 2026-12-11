@@ -7,7 +7,8 @@ import kotlin.math.round
 class ElvoraRepository(
   private val dao: ElvoraDao,
   private val saasDao: SaasDao,
-  private val qrDao: QrDao
+  private val qrDao: QrDao,
+  private val subscriptionDao: SubscriptionDao
 ) {
   val allTables: Flow<List<TableEntity>> = dao.getAllTables()
   val allMenuItems: Flow<List<MenuItemEntity>> = dao.getAllMenuItems()
@@ -22,6 +23,49 @@ class ElvoraRepository(
 
   val allUsers: Flow<List<TenantUserEntity>> = saasDao.getAllUsers()
   val allRestaurants: Flow<List<RestaurantTenantEntity>> = saasDao.getAllRestaurants()
+
+  val allSubscriptionPlans: Flow<List<SubscriptionPlanEntity>> = subscriptionDao.getAllPlans()
+  val allSubscriptionPayments: Flow<List<SubscriptionPaymentEntity>> = subscriptionDao.getAllPayments()
+  val allSubscriptions: Flow<List<RestaurantSubscriptionEntity>> = subscriptionDao.getAllSubscriptions()
+
+  fun getSubscriptionFlow(restaurantId: Long): Flow<RestaurantSubscriptionEntity?> =
+    subscriptionDao.getSubscriptionFlow(restaurantId)
+
+  suspend fun getSubscriptionForRestaurantOnce(restaurantId: Long): RestaurantSubscriptionEntity? =
+    subscriptionDao.getSubscriptionForRestaurant(restaurantId)
+
+  suspend fun insertSubscription(sub: RestaurantSubscriptionEntity): Long =
+    subscriptionDao.insertSubscription(sub)
+
+  suspend fun updateSubscription(sub: RestaurantSubscriptionEntity) =
+    subscriptionDao.updateSubscription(sub)
+
+  fun getPaymentsForRestaurant(restaurantId: Long): Flow<List<SubscriptionPaymentEntity>> =
+    subscriptionDao.getPaymentsForRestaurant(restaurantId)
+
+  suspend fun insertPayment(payment: SubscriptionPaymentEntity): Long =
+    subscriptionDao.insertPayment(payment)
+
+  suspend fun updatePayment(payment: SubscriptionPaymentEntity) =
+    subscriptionDao.updatePayment(payment)
+
+  fun getInvoicesForRestaurant(restaurantId: Long): Flow<List<SubscriptionInvoiceEntity>> =
+    subscriptionDao.getInvoicesForRestaurant(restaurantId)
+
+  suspend fun insertInvoice(invoice: SubscriptionInvoiceEntity): Long =
+    subscriptionDao.insertInvoice(invoice)
+
+  suspend fun getPlanByName(name: String): SubscriptionPlanEntity? =
+    subscriptionDao.getPlanByName(name)
+
+  suspend fun savePlan(plan: SubscriptionPlanEntity) {
+    val existing = subscriptionDao.getPlanByName(plan.planName)
+    if (existing != null) {
+      subscriptionDao.updatePlan(plan.copy(id = existing.id))
+    } else {
+      subscriptionDao.insertPlan(plan)
+    }
+  }
 
   // QR Flows
   val allQrCodes: Flow<List<RestaurantQrCodeEntity>> = qrDao.getAllQrCodes()

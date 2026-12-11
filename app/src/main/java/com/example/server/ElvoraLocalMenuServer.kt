@@ -7,6 +7,7 @@ import android.net.Uri
 import android.util.Log
 import com.example.R
 import com.example.data.*
+import com.example.location.GoogleMapsLocationHelper
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -451,9 +452,20 @@ class ElvoraLocalMenuServer(
         .put("serviceChargePercent", settings.serviceChargePercent)
         .put("allowAdditionalOrders", settings.allowAdditionalOrders)
 
+      val mapsUrl = GoogleMapsLocationHelper.buildGoogleMapsUrl(
+        latitude = rest.latitude,
+        longitude = rest.longitude,
+        query = listOf(rest.address, rest.city).filter { it.isNotBlank() }.joinToString(", "),
+        customUrl = rest.googleMapsUrl
+      )
+
       JSONObject()
         .put("ok", true)
         .put("restaurantName", rest.restaurantName)
+        .put("restaurantPhone", rest.phone)
+        .put("restaurantAddress", rest.address)
+        .put("restaurantCity", rest.city)
+        .put("googleMapsUrl", mapsUrl)
         .put("tableBadge", badge)
         .put("currencySymbol", currencySym)
         .put("welcomeMessage", settings.welcomeMessage)
