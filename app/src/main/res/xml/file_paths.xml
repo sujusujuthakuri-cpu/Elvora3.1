@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="qr_exports" path="qr_exports/" />
+    <files-path name="staff_photos" path="staff_photos/" />
+    <files-path name="menu_photos" path="menu_photos/" />
+    <cache-path name="qr_cache" path="qr_cache/" />
+</paths>
