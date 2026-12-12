@@ -59,8 +59,16 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:scheme="elvora"
-                    android:host="menu" />
+                    android:scheme="http"
+                    android:host="elvora.com"
+                    android:pathPrefix="/menu" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="elvora" />
             </intent-filter>
         </activity>
 

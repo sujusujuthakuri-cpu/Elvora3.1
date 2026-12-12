@@ -27,6 +27,18 @@ interface QrDao {
   @Query("SELECT * FROM restaurant_qr_codes WHERE isActive = 1 ORDER BY id ASC LIMIT 1")
   suspend fun getFirstActiveQrCode(): RestaurantQrCodeEntity?
 
+  @Query("SELECT * FROM restaurant_qr_codes WHERE LOWER(tableNumber) = LOWER(:tableNumber) OR LOWER(tableLabel) = LOWER(:tableNumber) LIMIT 1")
+  suspend fun getQrCodeByTableNumber(tableNumber: String): RestaurantQrCodeEntity?
+
+  @Query("SELECT * FROM restaurant_qr_codes WHERE restaurantId = :restaurantId AND (LOWER(tableNumber) = LOWER(:tableNumber) OR LOWER(tableLabel) = LOWER(:tableNumber)) LIMIT 1")
+  suspend fun getQrCodeByRestaurantAndTableNumber(restaurantId: Long, tableNumber: String): RestaurantQrCodeEntity?
+
+  @Query("SELECT * FROM restaurant_qr_codes WHERE restaurantToken = :token OR tableToken = :token OR LOWER(tableNumber) = LOWER(:token) LIMIT 1")
+  suspend fun getQrCodeByAnyToken(token: String): RestaurantQrCodeEntity?
+
+  @Query("SELECT * FROM restaurant_qr_codes WHERE isActive = 1 ORDER BY id ASC")
+  suspend fun getAllActiveQrCodes(): List<RestaurantQrCodeEntity>
+
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertQrCode(qr: RestaurantQrCodeEntity): Long
 

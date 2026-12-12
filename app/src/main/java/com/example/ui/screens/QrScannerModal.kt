@@ -23,6 +23,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -265,11 +266,48 @@ fun QrScannerDialog(
               onClick = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
               colors = ButtonDefaults.buttonColors(containerColor = ElvoraPrimary),
               shape = RoundedCornerShape(12.dp),
-              modifier = Modifier.fillMaxWidth().height(48.dp)
+              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("allow_camera_button")
             ) {
               Icon(Icons.Default.PhotoCamera, contentDescription = null, tint = Color.White)
               Spacer(modifier = Modifier.width(8.dp))
               Text("Allow Camera to Scan", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+          }
+
+          // 1-Tap Direct Menu Open (Emulator / Direct Access)
+          Button(
+            onClick = { processScannedPayload("T-01") },
+            colors = ButtonDefaults.buttonColors(containerColor = ElvoraGold),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("open_table_1_direct")
+          ) {
+            Icon(Icons.Default.RestaurantMenu, contentDescription = null, tint = Color.White)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Open Table 1 Menu Directly", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+          }
+
+          Text(
+            text = "Or choose a table to browse menu:",
+            color = Color.LightGray,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium
+          )
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            listOf("T-01" to "Table 1", "T-02" to "Table 2", "T-03" to "Table 3", "TAK-01" to "Takeaway").forEach { (code, label) ->
+              OutlinedButton(
+                onClick = { processScannedPayload(code) },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.4f)),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                modifier = Modifier.weight(1f).testTag("quick_table_$code")
+              ) {
+                Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+              }
             }
           }
         }
@@ -398,6 +436,31 @@ fun QrScannerDialog(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("qr_url_input")
               )
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                Text("Quick inputs:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                listOf("T-01", "T-02", "T-03", "Takeaway").forEach { sample ->
+                  Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = ElvoraPrimary.copy(alpha = 0.12f),
+                    modifier = Modifier.clickable {
+                      qrUrlInput = sample
+                      errorMessage = null
+                    }
+                  ) {
+                    Text(
+                      text = sample,
+                      fontSize = 11.sp,
+                      color = ElvoraPrimary,
+                      fontWeight = FontWeight.Bold,
+                      modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                  }
+                }
+              }
               Button(
                 onClick = {
                   if (qrUrlInput.isBlank()) {
@@ -415,6 +478,35 @@ fun QrScannerDialog(
                 Icon(Icons.Default.RestaurantMenu, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Open Real Menu", color = Color.White, fontWeight = FontWeight.Bold)
+              }
+            }
+          }
+        }
+
+        // Quick Table Direct Access (Always available for emulator and fast testing)
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = Color.Black.copy(alpha = 0.65f),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            Text("Tables:", color = ElvoraGold, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
+            listOf("T-01" to "Table 1", "T-02" to "Table 2", "T-03" to "Table 3", "TAK-01" to "Takeaway").forEach { (code, label) ->
+              FilledTonalButton(
+                onClick = { processScannedPayload(code) },
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                  containerColor = Color.White.copy(alpha = 0.2f),
+                  contentColor = Color.White
+                ),
+                modifier = Modifier.weight(1f).height(34.dp).testTag("bottom_quick_table_$code")
+              ) {
+                Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
               }
             }
           }

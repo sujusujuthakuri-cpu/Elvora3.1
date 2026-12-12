@@ -1,8 +1,8 @@
 package com.example.util
 
+import android.util.Base64
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.Base64
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
@@ -24,8 +24,9 @@ object PasswordHasher {
   fun hashPassword(plainPassword: String): String {
     val salt = ByteArray(SALT_BYTES).also { random.nextBytes(it) }
     val hash = pbkdf2(plainPassword.toCharArray(), salt, ITERATIONS, KEY_LENGTH_BITS)
-    val enc = Base64.getEncoder()
-    return "$PREFIX$$ITERATIONS$${enc.encodeToString(salt)}$${enc.encodeToString(hash)}"
+    val saltStr = Base64.encodeToString(salt, Base64.NO_WRAP)
+    val hashStr = Base64.encodeToString(hash, Base64.NO_WRAP)
+    return "$PREFIX$$ITERATIONS$$saltStr$$hashStr"
   }
 
   fun verifyPassword(plainPassword: String, storedHash: String): Boolean {
@@ -40,14 +41,13 @@ object PasswordHasher {
     val parts = storedHash.split("$")
     if (parts.size != 4 || parts[0] != PREFIX) return false
     val iterations = parts[1].toIntOrNull() ?: return false
-    val dec = Base64.getDecoder()
     val salt = try {
-      dec.decode(parts[2])
+      Base64.decode(parts[2], Base64.DEFAULT)
     } catch (_: IllegalArgumentException) {
       return false
     }
     val expectedHash = try {
-      dec.decode(parts[3])
+      Base64.decode(parts[3], Base64.DEFAULT)
     } catch (_: IllegalArgumentException) {
       return false
     }

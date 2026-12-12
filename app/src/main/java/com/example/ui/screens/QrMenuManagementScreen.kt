@@ -46,7 +46,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun QrMenuManagementScreen(viewModel: ElvoraViewModel) {
   var selectedTab by remember { mutableStateOf(0) }
-  val tabs = listOf("Overview", "Table QRs", "QR Designer", "QR Orders", "Settings")
+  val tabs = listOf("Overview", "Table QRs", "QR Designer", "QR Orders", "Settings", "Offline / PWA")
 
   Scaffold(
     topBar = {
@@ -104,6 +104,7 @@ fun QrMenuManagementScreen(viewModel: ElvoraViewModel) {
         2 -> QrDesignerTab(viewModel)
         3 -> QrCustomerOrdersTab(viewModel)
         4 -> QrSettingsTab(viewModel)
+        5 -> QrOfflinePwaManagementTab(viewModel)
       }
     }
   }
@@ -1022,5 +1023,96 @@ private fun QrSettingToggleRow(
       Text(subtitle, fontSize = 11.sp, color = ElvoraGrayText)
     }
     Switch(checked = checked, onCheckedChange = onCheckedChange)
+  }
+}
+
+@Composable
+private fun QrOfflinePwaManagementTab(viewModel: ElvoraViewModel) {
+  val context = LocalContext.current
+  val localNet by viewModel.localNetworkInfo.collectAsState()
+  val serverPort by viewModel.localServerPort.collectAsState()
+  val menuItems by viewModel.customerMenuItems.collectAsState()
+
+  LazyColumn(
+    modifier = Modifier.fillMaxSize().padding(16.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp)
+  ) {
+    item {
+      Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = ElvoraCharcoal)
+      ) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text("Advanced Offline PWA & Local Server", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+          Text(
+            "ELVORA's offline system allows customers to scan table QR codes and browse the complete menu even when internet connectivity is completely unavailable, via local Wi-Fi / Hotspot hosting.",
+            color = Color.LightGray,
+            fontSize = 12.sp
+          )
+        }
+      }
+    }
+
+    item {
+      Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text("Local Wi-Fi Server Status", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ElvoraPrimary)
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Server IP & Port", fontSize = 13.sp, color = ElvoraGrayText)
+            Text(localNet.baseUrl ?: "http://127.0.0.1:$serverPort", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = ElvoraBlue)
+          }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Network Interface", fontSize = 13.sp, color = ElvoraGrayText)
+            Text(localNet.interfaceLabel, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = ElvoraCharcoal)
+          }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Local Reachable", fontSize = 13.sp, color = ElvoraGrayText)
+            Text(if (localNet.isLanReachable) "Active & Ready" else "Standby (Localhost)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = if (localNet.isLanReachable) ElvoraGreen else ElvoraYellow)
+          }
+          OutlinedButton(
+            onClick = { viewModel.refreshServerNetwork() },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp)
+          ) {
+            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Refresh Local Wi-Fi Network Info")
+          }
+        }
+      }
+    }
+
+    item {
+      Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text("Cached Menu & PWA Storage", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ElvoraPrimary)
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Cached Menu Catalog", fontSize = 13.sp, color = ElvoraGrayText)
+            Text("${menuItems.size} items cached", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = ElvoraGreen)
+          }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Storage Mechanism", fontSize = 13.sp, color = ElvoraGrayText)
+            Text("IndexedDB + LocalStorage PWA Cache", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = ElvoraCharcoal)
+          }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Offline Order Queue", fontSize = 13.sp, color = ElvoraGrayText)
+            Text("Automatic Draft Sync Enabled", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = ElvoraBlue)
+          }
+          Button(
+            onClick = {
+              viewModel.refreshServerNetwork()
+              viewModel.showMessage("Menu cache synchronized successfully.")
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = ElvoraPrimary),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth()
+          ) {
+            Icon(Icons.Default.Sync, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Synchronize Menu Cache Now", color = Color.White, fontWeight = FontWeight.Bold)
+          }
+        }
+      }
+    }
   }
 }

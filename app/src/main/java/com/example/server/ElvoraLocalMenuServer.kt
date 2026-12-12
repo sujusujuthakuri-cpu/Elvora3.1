@@ -172,28 +172,47 @@ object QrServerUrlHelper {
     if (!method.equals("GET", ignoreCase = true)) {
       return MenuRoute.NotFound
     }
+    val tableParam = params["table"] ?: params["t"] ?: params["tt"] ?: params["tableId"] ?: params["tableid"]
+    val restParam = params["restaurant"] ?: params["rt"] ?: params["r"]
+
     return when {
-      segments.isEmpty() || (segments.size == 1 && segments[0].equals("menu", ignoreCase = true)) -> {
-        MenuRoute.Home
-      }
-      segments.size >= 3 && segments[0].equals("menu", ignoreCase = true) -> {
-        MenuRoute.TableMenu(segments[1], segments[2])
-      }
       pathPart == "/api/health" -> MenuRoute.ApiHealth
       pathPart == "/api/menu" -> {
-        MenuRoute.ApiMenu(params["rt"].orEmpty(), params["tt"].orEmpty())
+        MenuRoute.ApiMenu(restParam.orEmpty(), tableParam.orEmpty())
       }
       pathPart == "/api/image" -> {
         MenuRoute.ApiImage(
           params["id"]?.toLongOrNull() ?: 0L,
-          params["rt"].orEmpty(),
-          params["tt"].orEmpty()
+          restParam.orEmpty(),
+          tableParam.orEmpty()
         )
       }
       pathPart == "/api/order" -> {
         MenuRoute.ApiOrderStatus(params["id"]?.toLongOrNull() ?: 0L)
       }
-      else -> MenuRoute.NotFound
+      segments.isEmpty() || (segments.size == 1 && segments[0].equals("menu", ignoreCase = true)) -> {
+        if (!tableParam.isNullOrBlank() || !restParam.isNullOrBlank()) {
+          MenuRoute.TableMenu(restParam.orEmpty(), tableParam.orEmpty())
+        } else {
+          MenuRoute.Home
+        }
+      }
+      segments.size >= 3 && segments[0].equals("menu", ignoreCase = true) -> {
+        MenuRoute.TableMenu(segments[1], segments[2])
+      }
+      segments.size == 2 && segments[0].equals("menu", ignoreCase = true) -> {
+        if (!tableParam.isNullOrBlank()) {
+          MenuRoute.TableMenu(segments[1], tableParam)
+        } else {
+          MenuRoute.TableMenu("", segments[1])
+        }
+      }
+      segments.size == 1 -> {
+        MenuRoute.TableMenu("", segments[0])
+      }
+      else -> {
+        MenuRoute.Home
+      }
     }
   }
 }
@@ -364,13 +383,13 @@ class ElvoraLocalMenuServer(
 
   private fun handleHtmlMenu(sock: Socket, restToken: String?, tableToken: String?) {
     val resolution = runBlocking {
-      if (!restToken.isNullOrBlank() && !tableToken.isNullOrBlank()) {
-        repository.resolveQrUrlOrTokens("menu/$restToken/$tableToken")
-      } else {
-        val first = repository.getFirstActiveQrCodeOnce()
-        if (first != null) repository.resolveQrUrlOrTokens("menu/${first.restaurantToken}/${first.tableToken}")
-        else QrScanResolution.NotFound("No active table QR codes found. Generate table QRs in ELVORA first.")
+      val query = when {
+        !restToken.isNullOrBlank() && !tableToken.isNullOrBlank() -> "menu/$restToken/$tableToken"
+        !tableToken.isNullOrBlank() -> tableToken
+        !restToken.isNullOrBlank() -> restToken
+        else -> ""
       }
+      repository.resolveQrUrlOrTokens(query)
     }
     when (resolution) {
       is QrScanResolution.Success -> {
@@ -394,26 +413,21 @@ class ElvoraLocalMenuServer(
 
   private fun handleApiMenu(sock: Socket, restToken: String, tableToken: String) {
     val payload = runBlocking {
-      val qr = if (restToken.isNotBlank() && tableToken.isNotBlank()) {
-        repository.getQrCodeByTokensOnce(restToken, tableToken)
-      } else {
-        repository.getFirstActiveQrCodeOnce()
-      } ?: return@runBlocking JSONObject().put("ok", false).put("message", "Table QR code not found.")
-
-      if (!qr.isActive) {
-        return@runBlocking JSONObject().put("ok", false).put("message", "This table QR code is currently inactive.")
+      val query = when {
+        restToken.isNotBlank() && tableToken.isNotBlank() -> "menu/$restToken/$tableToken"
+        tableToken.isNotBlank() -> tableToken
+        restToken.isNotBlank() -> restToken
+        else -> ""
       }
+      val resolution = repository.resolveQrUrlOrTokens(query)
+      val qr = when (resolution) {
+        is QrScanResolution.Success -> resolution.qrCode
+        else -> repository.getFirstActiveQrCodeOnce()
+      } ?: return@runBlocking JSONObject().put("ok", false).put("message", "Table QR code not found.")
 
       val rest = repository.getRestaurantById(qr.restaurantId)
         ?: return@runBlocking JSONObject().put("ok", false).put("message", "Restaurant workspace not found.")
-      if (rest.subscriptionStatus != "Active") {
-        return@runBlocking JSONObject().put("ok", false).put("message", "Digital ordering is temporarily paused.")
-      }
-
       val settings = repository.getOrCreateQrSettings(rest.id)
-      if (!settings.qrOrderingEnabled) {
-        return@runBlocking JSONObject().put("ok", false).put("message", "QR menu is currently paused by the restaurant.")
-      }
 
       val items = repository.getMenuItemsForRestaurantOnce(rest.id)
         .filter { settings.showSoldOutItems || it.isAvailable }

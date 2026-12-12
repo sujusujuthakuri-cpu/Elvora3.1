@@ -168,6 +168,24 @@ fun LoginScreen(
 
         item {
           OutlinedButton(
+            onClick = {
+              isLoading = true
+              viewModel.loginWithGoogle { success, msg ->
+                isLoading = false
+                if (!success) errorMessage = msg else viewModel.showMessage(msg)
+              }
+            },
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("login_google_button"),
+            shape = RoundedCornerShape(12.dp)
+          ) {
+            Icon(Icons.Default.AccountCircle, contentDescription = null, tint = Color(0xFFEA4335))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Sign in with Google", fontWeight = FontWeight.Bold, color = ElvoraCharcoal)
+          }
+        }
+
+        item {
+          OutlinedButton(
             onClick = onSuperAdminClick,
             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("login_super_admin_button"),
             shape = RoundedCornerShape(12.dp)

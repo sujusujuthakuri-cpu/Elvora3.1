@@ -52,10 +52,15 @@ class MainActivity : ComponentActivity() {
 
       LaunchedEffect(latestDeepLinkUrl) {
         val url = latestDeepLinkUrl
-        if (!url.isNullOrBlank() && url.contains("/menu/", ignoreCase = true)) {
-          viewModel.dismissLaunchSplash()
-          viewModel.scanQrAndOpenCustomerMenu(url)
-          latestDeepLinkUrl = null
+        if (!url.isNullOrBlank()) {
+          val isMenuLink = url.contains("/menu", ignoreCase = true) ||
+            url.contains("table=", ignoreCase = true) ||
+            url.startsWith("elvora://", ignoreCase = true)
+          if (isMenuLink) {
+            viewModel.dismissLaunchSplash()
+            viewModel.scanQrAndOpenCustomerMenu(url)
+            latestDeepLinkUrl = null
+          }
         }
       }
 
@@ -109,6 +114,10 @@ class MainActivity : ComponentActivity() {
                 onLoginClick = { viewModel.navigateSaas(SaasAuthScreen.Login) },
                 onDemoClick = { viewModel.enterDemoWorkspace() },
                 onScanQrClick = { showQrScannerDialog = true },
+                onOpenTableMenu = { tableOrUrl ->
+                  viewModel.dismissLaunchSplash()
+                  viewModel.scanQrAndOpenCustomerMenu(tableOrUrl)
+                },
                 onSelectPlanClick = { plan ->
                   viewModel.selectSubscriptionPlan(plan)
                 },
