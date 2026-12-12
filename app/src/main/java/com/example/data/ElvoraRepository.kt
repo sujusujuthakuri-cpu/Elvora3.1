@@ -961,15 +961,20 @@ class ElvoraRepository(
     val restToken = ensureRestaurantToken(restaurantId)
     val existing = qrDao.getQrCodeForTable(restaurantId, table.id)
     val tNum = table.tableNumber.ifBlank { "T-%02d".format(table.id) }
-    if (existing != null && !forceRegenerate) {
-      return existing
+    val seatingLabel = if (table.area.isNotBlank() && !table.tableName.contains(table.area, ignoreCase = true)) {
+      "${table.tableName} • ${table.area}"
+    } else {
+      table.tableName
     }
-    val tableToken = generateTableToken(tNum)
-    val qrUrl = "https://elvora.com/menu/$restToken/$tableToken"
+    val encodedArea = try { java.net.URLEncoder.encode(table.area, "UTF-8") } catch (_: Exception) { "Table" }
+    val tableToken = existing?.tableToken?.takeIf { !forceRegenerate } ?: generateTableToken(tNum)
+    val qrUrl = "https://elvora.com/menu/$restToken/$tableToken?restaurantId=$restaurantId&tableId=${table.id}&table=$tNum&area=$encodedArea"
+
     return if (existing != null) {
       val updated = existing.copy(
+        tableId = table.id,
         tableNumber = tNum,
-        tableLabel = table.tableName,
+        tableLabel = seatingLabel,
         restaurantToken = restToken,
         tableToken = tableToken,
         qrUrl = qrUrl,
@@ -983,7 +988,7 @@ class ElvoraRepository(
         restaurantId = restaurantId,
         tableId = table.id,
         tableNumber = tNum,
-        tableLabel = table.tableName,
+        tableLabel = seatingLabel,
         qrType = "TABLE",
         restaurantToken = restToken,
         tableToken = tableToken,

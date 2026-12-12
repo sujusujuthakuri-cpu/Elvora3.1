@@ -3,21 +3,20 @@ package com.example.data
 object DemoDataProvider {
   fun demoTables(restaurantId: Long = 1L): List<TableEntity> =
     if (restaurantId == 1L) {
-      (1..10).map { i ->
-        TableEntity(
-          restaurantId = 1L,
-          tableNumber = "T-%02d".format(i),
-          tableName = when (i) {
-            7 -> "Garden Table 7"
-            9 -> "VIP Booth 9"
-            10 -> "VIP Booth 10"
-            else -> "Table $i"
-          },
-          capacity = if (i <= 4) 4 else if (i <= 8) 6 else 8,
-          area = if (i <= 6) "Main Hall" else if (i <= 8) "Patio" else "VIP Lounge",
-          status = if (i == 2 || i == 5) "Occupied" else if (i == 7) "Reserved" else "Available"
-        )
-      }
+      listOf(
+        TableEntity(restaurantId = 1L, tableNumber = "T-01", tableName = "Table 1", capacity = 4, area = "Main Hall", status = "Available"),
+        TableEntity(restaurantId = 1L, tableNumber = "T-02", tableName = "Table 2", capacity = 4, area = "Main Hall", status = "Occupied"),
+        TableEntity(restaurantId = 1L, tableNumber = "T-03", tableName = "Table 3", capacity = 2, area = "Main Hall", status = "Available"),
+        TableEntity(restaurantId = 1L, tableNumber = "T-04", tableName = "Table 4", capacity = 4, area = "Main Hall", status = "Available"),
+        TableEntity(restaurantId = 1L, tableNumber = "T-05", tableName = "Table 5", capacity = 6, area = "Main Hall", status = "Occupied"),
+        TableEntity(restaurantId = 1L, tableNumber = "T-06", tableName = "Table 6", capacity = 4, area = "Main Dining Room", status = "Available"),
+        TableEntity(restaurantId = 1L, tableNumber = "T-07", tableName = "Garden Table 7", capacity = 6, area = "Garden Area", status = "Reserved"),
+        TableEntity(restaurantId = 1L, tableNumber = "T-08", tableName = "Garden Table 8", capacity = 4, area = "Garden Area", status = "Available"),
+        TableEntity(restaurantId = 1L, tableNumber = "T-09", tableName = "Patio Table 9", capacity = 4, area = "Patio Terrace", status = "Available"),
+        TableEntity(restaurantId = 1L, tableNumber = "T-10", tableName = "Patio Table 10", capacity = 6, area = "Patio Terrace", status = "Available"),
+        TableEntity(restaurantId = 1L, tableNumber = "T-11", tableName = "VIP Lounge 11", capacity = 8, area = "VIP Lounge", status = "Available"),
+        TableEntity(restaurantId = 1L, tableNumber = "T-12", tableName = "Rooftop Table 12", capacity = 4, area = "Rooftop Seating", status = "Available")
+      )
     } else {
       (1..4).map { i ->
         TableEntity(
