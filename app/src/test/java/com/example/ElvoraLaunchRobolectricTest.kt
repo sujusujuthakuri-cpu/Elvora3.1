@@ -68,18 +68,18 @@ class ElvoraLaunchRobolectricTest {
 
     composeRule.onNodeWithText("Manage Your Restaurant Smarter.").assertIsDisplayed()
     composeRule.onNodeWithTag("landing_greeting_badge").assertIsDisplayed()
-    composeRule.onNodeWithText("Explore Live Demo (All Features)")
+    assertTrue(composeRule.onAllNodesWithText("Explore Live Demo (All Features)").fetchSemanticsNodes().isEmpty())
+    assertTrue(composeRule.onAllNodesWithText("ELVORA Advanced (12 Months)").fetchSemanticsNodes().isEmpty())
+    composeRule.onNodeWithText("Get Started Free (15-Day Free Trial)")
       .performScrollTo()
       .performClick()
     composeRule.waitForIdle()
 
     assertTrue(
-      "Uncaught exceptions occurred after entering demo workspace: ${uncaughtErrors.joinToString { it.stackTraceToString() }}",
+      "Uncaught exceptions occurred during registration navigation: ${uncaughtErrors.joinToString { it.stackTraceToString() }}",
       uncaughtErrors.isEmpty()
     )
-    composeRule.onNodeWithTag("search_top_button").assertIsDisplayed()
-    composeRule.onNodeWithTag("dashboard_greeting_text").assertIsDisplayed()
-    assertTrue(composeRule.onAllNodesWithText("Home").fetchSemanticsNodes().isNotEmpty())
+    assertTrue(composeRule.onAllNodesWithText("ELVORA Client Registration").fetchSemanticsNodes().isNotEmpty())
   }
 
   @Test

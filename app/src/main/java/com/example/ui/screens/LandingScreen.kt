@@ -31,6 +31,9 @@ import com.example.R
 import com.example.data.RestaurantSubscriptionEntity
 import com.example.data.SubscriptionPaymentEntity
 import com.example.data.SubscriptionPlanEntity
+import com.example.payment.PaymentStatuses
+import com.example.ui.components.PaymentStatusBadge
+import com.example.ui.components.QrPaymentVerificationDialog
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ElvoraViewModel
 import com.example.util.rememberLiveTimeGreeting
@@ -69,10 +72,7 @@ fun LandingScreen(
   var showSubscriptionCheckout by remember { mutableStateOf(false) }
   var showSubscriptionStatusDialog by remember { mutableStateOf(false) }
   var selectedPlanForCheckout by remember { mutableStateOf("Standard 12M") }
-  var selectedPaymentMethod by remember { mutableStateOf("eSewa") }
-  var transactionRefInput by remember { mutableStateOf("") }
-  var restaurantNameInput by remember { mutableStateOf(viewModel?.activeRestaurantName ?: "My Restaurant") }
-  var showSuccessCheckoutMessage by remember { mutableStateOf(false) }
+  var confirmationDialogMessage by remember { mutableStateOf<String?>(null) }
 
   Scaffold(
     topBar = {
@@ -88,14 +88,14 @@ fun LandingScreen(
             ) {
               Image(
                 painter = painterResource(id = R.drawable.ic_elvora_logo),
-                contentDescription = "ALVORAZ Logo",
+                contentDescription = "ELVORA Logo",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize().padding(3.dp)
               )
             }
             Spacer(modifier = Modifier.width(10.dp))
             Column {
-              Text("ALVORAZ", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, letterSpacing = 2.sp, maxLines = 1)
+              Text("ELVORA", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, letterSpacing = 2.sp, maxLines = 1)
               Text("Official SaaS Edition", fontSize = 10.sp, color = ElvoraGold, fontWeight = FontWeight.Bold)
             }
           }
@@ -162,14 +162,14 @@ fun LandingScreen(
             ) {
               Image(
                 painter = painterResource(id = R.drawable.ic_elvora_logo),
-                contentDescription = "ALVORAZ Front Page Logo",
+                contentDescription = "ELVORA Front Page Logo",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize().padding(10.dp)
               )
             }
 
             Text(
-              "ALVORAZ",
+              "ELVORA",
               color = Color.White,
               fontWeight = FontWeight.ExtraBold,
               fontSize = 28.sp,
@@ -252,7 +252,7 @@ fun LandingScreen(
                   }
                 }
                 Text(
-                  "15-Day Free Trial (NPR 0) • 6M Plan (NPR 6,580) • 12M Plan (NPR 11,999)",
+                  "15-Day Free Trial (NPR 0) • Standard (NPR 6,580 / 11,999) • Advanced (NPR 19,999)",
                   color = ElvoraCream,
                   fontSize = 11.sp,
                   fontWeight = FontWeight.SemiBold
@@ -347,7 +347,7 @@ fun LandingScreen(
         FrontPagePlanCard(
           badge = "Zero Risk — Instant Activation",
           badgeColor = ElvoraForest,
-          title = "ALVORAZ Standard — 15-Day Trial",
+          title = "ELVORA Standard — 15-Day Trial",
           duration = "15 Days Free",
           priceNpr = "NPR 0",
           subtitle = "Available to every new restaurant registration. Single-use trial.",
@@ -371,7 +371,7 @@ fun LandingScreen(
         FrontPagePlanCard(
           badge = "Semi-Annual Subscription",
           badgeColor = ElvoraGold,
-          title = "ALVORAZ Standard (6 Months)",
+          title = "ELVORA Standard (6 Months)",
           duration = "6 Months Validity",
           priceNpr = "NPR 6,580",
           subtitle = "Ideal for established cafes, restaurants and bars.",
@@ -397,7 +397,7 @@ fun LandingScreen(
         FrontPagePlanCard(
           badge = "Most Popular • Save 25%",
           badgeColor = ElvoraTerracotta,
-          title = "ALVORAZ Standard (12 Months)",
+          title = "ELVORA Standard (12 Months)",
           duration = "12 Months (1 Full Year)",
           priceNpr = "NPR 11,999",
           subtitle = "Best value annual subscription for thriving hospitality businesses.",
@@ -417,21 +417,21 @@ fun LandingScreen(
         )
       }
 
-      // Plan 4: Advanced 12 Months
+      // Plan 4: Advanced Subscription (12 Months - Analytics, Costing & P&L)
       item {
         FrontPagePlanCard(
-          badge = "Multi-Branch & Enterprise",
-          badgeColor = ElvoraForest,
-          title = "ALVORAZ Advanced (12 Months)",
+          badge = "Enterprise Intelligence Suite",
+          badgeColor = ElvoraGold,
+          title = "ELVORA Advanced Subscription",
           duration = "12 Months Validity",
           priceNpr = "NPR 19,999",
-          subtitle = "For hotel dining, restaurant chains and luxury hospitality venues.",
+          subtitle = "Complete operational suite plus Advanced Reports, Recipe Costing & Finance P&L.",
           features = listOf(
             "Everything in Standard 12 Months",
-            "Multi-Branch Centralized Operations",
-            "AI Analytics & Predictive Sales Forecasting",
-            "Advanced Waste & Ingredient Cost Optimization",
-            "Dedicated Account Manager & 24/7 Priority Support"
+            "Advanced Analytics & Profit Reports",
+            "Automated Recipe Costing & Stock Deduction",
+            "Food Waste & Expiry Loss Tracking",
+            "Multi-Period Finance & P&L Suite"
           ),
           buttonText = "Subscribe Advanced (NPR 19,999)",
           isHighlighted = false,
@@ -465,7 +465,7 @@ fun LandingScreen(
       // 5. Complete All-Module Feature Matrix ("All in Front Page")
       item {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Text("All ALVORAZ Platform Features", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = ElvoraForest)
+          Text("All ELVORA Platform Features", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = ElvoraForest)
           Text("Everything you need to operate a modern, efficient, and profitable dining business.", fontSize = 13.sp, color = ElvoraGrayText)
         }
       }
@@ -508,8 +508,8 @@ fun LandingScreen(
             Icons.Default.AccessTime
           )
           FeatureCard(
-            "Smart Sound & Professional Voice Alerts",
-            "Configurable kitchen chimes and voice announcements for new orders, waiter table calls, and bill requests.",
+            "Instant Order Notifications & Chime Alerts",
+            "Crisp chime sounds and ELVORA alerts displaying the exact table number and ordered food items in real time.",
             Icons.Default.VolumeUp
           )
           FeatureCard(
@@ -550,7 +550,7 @@ fun LandingScreen(
       item {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           FaqCard("Do I need to pay anything during the 15-day free trial?", "No. The 15-day free trial is completely free with no payment required during registration. You can explore all features immediately.")
-          FaqCard("What happens to my restaurant data if my subscription expires?", "Your data is 100% preserved. ALVORAZ never deletes your menu, past orders, sales reports, or customer histories. When you renew, full functionality resumes immediately.")
+          FaqCard("What happens to my restaurant data if my subscription expires?", "Your data is 100% preserved. ELVORA never deletes your menu, past orders, sales reports, or customer histories. When you renew, full functionality resumes immediately.")
           FaqCard("How does payment verification work in Nepal?", "You can transfer via eSewa, Khalti, Fonepay, or direct Bank Transfer. Enter your transaction reference code upon checkout, and our Super Admin approves and activates your plan.")
         }
       }
@@ -568,7 +568,7 @@ fun LandingScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
           ) {
             Text("Ready to Elevate Your Restaurant?", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text("Join top dining establishments across Nepal using ALVORAZ today.", color = ElvoraGold, fontSize = 12.sp, textAlign = TextAlign.Center)
+            Text("Join top dining establishments across Nepal using ELVORA today.", color = ElvoraGold, fontSize = 12.sp, textAlign = TextAlign.Center)
             Button(
               onClick = onRegisterClick,
               colors = ButtonDefaults.buttonColors(containerColor = ElvoraGold),
@@ -587,160 +587,22 @@ fun LandingScreen(
           modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
           horizontalAlignment = Alignment.CenterHorizontally
         ) {
-          Text("ALVORAZ Hospitality SaaS Platform", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ElvoraCharcoal)
+          Text("ELVORA Hospitality SaaS Platform", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ElvoraCharcoal)
           Text("Kathmandu, Nepal • Built for International Fine Dining Standards", fontSize = 11.sp, color = ElvoraGrayText)
         }
       }
     }
   }
 
-  // DIALOG 1: Interactive Front-Page Subscription Checkout Modal
+  // DIALOG 1: Machhapuchchhre Bank QR Payment & 7-Field Submission Modal
   if (showSubscriptionCheckout) {
-    val amountNpr = when (selectedPlanForCheckout) {
-      "Standard" -> 6580.0
-      "Standard 12M" -> 11999.0
-      "Advanced" -> 19999.0
-      else -> 0.0
-    }
-    val durationMonths = when (selectedPlanForCheckout) {
-      "Standard" -> 6
-      "Standard 12M" -> 12
-      "Advanced" -> 12
-      else -> 0
-    }
-
-    AlertDialog(
-      onDismissRequest = { showSubscriptionCheckout = false },
-      title = {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = ElvoraGold)
-          Text("ALVORAZ SaaS Checkout", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-        }
-      },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-          Text("Select Plan:", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(
-              selected = selectedPlanForCheckout == "Free Trial",
-              onClick = { selectedPlanForCheckout = "Free Trial" },
-              label = { Text("15D Trial", fontSize = 11.sp) }
-            )
-            FilterChip(
-              selected = selectedPlanForCheckout == "Standard",
-              onClick = { selectedPlanForCheckout = "Standard" },
-              label = { Text("6M (NPR 6.5k)", fontSize = 11.sp) }
-            )
-            FilterChip(
-              selected = selectedPlanForCheckout == "Standard 12M",
-              onClick = { selectedPlanForCheckout = "Standard 12M" },
-              label = { Text("12M (NPR 12k)", fontSize = 11.sp) }
-            )
-          }
-
-          Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = ElvoraForest.copy(alpha = 0.08f),
-            modifier = Modifier.fillMaxWidth()
-          ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(selectedPlanForCheckout, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = ElvoraForest)
-                Text(
-                  if (amountNpr == 0.0) "NPR 0 (Free)" else "NPR %,.0f".format(amountNpr),
-                  fontWeight = FontWeight.ExtraBold,
-                  color = ElvoraGold,
-                  fontSize = 15.sp
-                )
-              }
-              Text(
-                if (amountNpr == 0.0) "15 Days full platform trial with zero commitment."
-                else "$durationMonths Months full multi-tenant workspace with cloud backup.",
-                fontSize = 11.sp,
-                color = ElvoraGrayText
-              )
-            }
-          }
-
-          if (amountNpr > 0.0) {
-            Text("Payment Gateway (Nepal):", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-              listOf("eSewa", "Khalti", "Fonepay", "Bank Wire").forEach { method ->
-                FilterChip(
-                  selected = selectedPaymentMethod == method,
-                  onClick = { selectedPaymentMethod = method },
-                  label = { Text(method, fontSize = 11.sp) }
-                )
-              }
-            }
-
-            Surface(shape = RoundedCornerShape(8.dp), color = ElvoraGold.copy(alpha = 0.12f)) {
-              Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                  when (selectedPaymentMethod) {
-                    "eSewa" -> "eSewa ID: 9841234567 (ALVORAZ Nepal)"
-                    "Khalti" -> "Khalti ID: 9841234567 (ALVORAZ Support)"
-                    "Fonepay" -> "Fonepay Merchant: ALVORAZ Fine Dining"
-                    else -> "Nabil Bank A/C: 0100017500123 (ALVORAZ Pvt Ltd)"
-                  },
-                  fontSize = 11.sp,
-                  fontWeight = FontWeight.Bold,
-                  color = ElvoraCharcoal
-                )
-                Text("Transfer NPR %,.0f then enter the Transaction Reference ID below.".format(amountNpr), fontSize = 10.sp, color = ElvoraGrayText)
-              }
-            }
-
-            OutlinedTextField(
-              value = transactionRefInput,
-              onValueChange = { transactionRefInput = it },
-              label = { Text("Transaction Reference ID / Voucher") },
-              placeholder = { Text("e.g. ESW-781923") },
-              singleLine = true,
-              modifier = Modifier.fillMaxWidth()
-            )
-          }
-
-          OutlinedTextField(
-            value = restaurantNameInput,
-            onValueChange = { restaurantNameInput = it },
-            label = { Text("Restaurant / Workspace Name") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-          )
-        }
-      },
-      confirmButton = {
-        Button(
-          onClick = {
-            if (amountNpr == 0.0) {
-              onSelectPlanClick("Free Trial")
-              showSubscriptionCheckout = false
-            } else {
-              val ref = transactionRefInput.ifBlank { "NPR-ALV-${(1000..9999).random()}" }
-              if (viewModel != null) {
-                viewModel.submitSubscriptionPayment(
-                  planName = selectedPlanForCheckout,
-                  amountNpr = amountNpr,
-                  durationMonths = durationMonths,
-                  paymentMethod = selectedPaymentMethod,
-                  transactionRef = ref
-                )
-              }
-              showSubscriptionCheckout = false
-              showSuccessCheckoutMessage = true
-              transactionRefInput = ""
-            }
-          },
-          colors = ButtonDefaults.buttonColors(containerColor = ElvoraForest)
-        ) {
-          Text(if (amountNpr == 0.0) "Activate Free Trial" else "Submit Payment (NPR %,.0f)".format(amountNpr), fontWeight = FontWeight.Bold)
-        }
-      },
-      dismissButton = {
-        TextButton(onClick = { showSubscriptionCheckout = false }) {
-          Text("Cancel")
-        }
+    QrPaymentVerificationDialog(
+      initialPlanName = selectedPlanForCheckout,
+      viewModel = viewModel,
+      onDismiss = { showSubscriptionCheckout = false },
+      onSubmittedConfirmation = { msg ->
+        showSubscriptionCheckout = false
+        confirmationDialogMessage = msg
       }
     )
   }
@@ -763,7 +625,7 @@ fun LandingScreen(
           ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(activeSub?.planName ?: "ALVORAZ Standard", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(activeSub?.planName ?: "ELVORA Standard", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 Surface(
                   shape = RoundedCornerShape(12.dp),
                   color = if (isExpired) Color(0xFFEF4444) else if (remainingDays <= 3) ElvoraTerracotta else ElvoraGold
@@ -786,7 +648,7 @@ fun LandingScreen(
             }
           }
 
-          Text("Payment & Invoice Records:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+          Text("Payment & Verification Records:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
           if (paymentHistory.isEmpty()) {
             Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth()) {
               Box(modifier = Modifier.padding(16.dp), contentAlignment = Alignment.Center) {
@@ -794,16 +656,16 @@ fun LandingScreen(
               }
             }
           } else {
-            LazyColumn(modifier = Modifier.height(180.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyColumn(modifier = Modifier.height(190.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
               items(paymentHistory) { p ->
                 Card(shape = RoundedCornerShape(8.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                  Column(modifier = Modifier.padding(10.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                  Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                       Text(p.planName, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                       Text("NPR %,.0f".format(p.amountNpr), fontWeight = FontWeight.Bold, color = ElvoraGold, fontSize = 12.sp)
                     }
-                    Text("Gateway: ${p.paymentMethod} • Ref: ${p.transactionReference}", fontSize = 10.sp, color = ElvoraGrayText)
-                    Text("Status: ${p.status}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (p.status == "Approved") ElvoraGreen else ElvoraYellow)
+                    Text("Ref: ${p.transactionReference} • ${p.paymentMethod}", fontSize = 10.sp, color = ElvoraGrayText)
+                    PaymentStatusBadge(status = p.status)
                   }
                 }
               }
@@ -830,17 +692,22 @@ fun LandingScreen(
     )
   }
 
-  // DIALOG 3: Payment Submitted Confirmation
-  if (showSuccessCheckoutMessage) {
+  // DIALOG 3: Exact Payment Submitted Confirmation
+  confirmationDialogMessage?.let { confirmText ->
     AlertDialog(
-      onDismissRequest = { showSuccessCheckoutMessage = false },
-      title = { Text("Payment Submitted!", fontWeight = FontWeight.Bold) },
+      onDismissRequest = { confirmationDialogMessage = null },
+      title = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Icon(Icons.Default.Verified, contentDescription = null, tint = ElvoraForest)
+          Text("Payment Verification", fontWeight = FontWeight.Bold)
+        }
+      },
       text = {
-        Text("Your subscription payment has been successfully recorded and sent to the ALVORAZ Super Admin for instant verification. Thank you for choosing ALVORAZ!")
+        Text(confirmText, fontSize = 13.sp, lineHeight = 19.sp)
       },
       confirmButton = {
         Button(
-          onClick = { showSuccessCheckoutMessage = false },
+          onClick = { confirmationDialogMessage = null },
           colors = ButtonDefaults.buttonColors(containerColor = ElvoraForest)
         ) {
           Text("Done")

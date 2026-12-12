@@ -1,15 +1,48 @@
 package com.example.data
 
+import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 import kotlin.math.round
+
+data class QrPaymentSubmissionOutcome(
+  val savedPayment: SubscriptionPaymentEntity,
+  val activatedSubscription: Boolean,
+  val userMessage: String
+)
 
 class ElvoraRepository(
   private val dao: ElvoraDao,
   private val saasDao: SaasDao,
   private val qrDao: QrDao,
-  private val subscriptionDao: SubscriptionDao
+  private val subscriptionDao: SubscriptionDao,
+  private val database: ElvoraDatabase? = null
 ) {
+  private val paymentMutex = Mutex()
+  private val orderMutex = Mutex()
+
+  private suspend fun <T> runInTransaction(block: suspend () -> T): T {
+    return if (database != null) {
+      database.withTransaction { block() }
+    } else {
+      block()
+    }
+  }
+
+  suspend fun getOrdersForRestaurantPaged(restaurantId: Long, limit: Int, offset: Int): List<OrderEntity> =
+    dao.getOrdersForRestaurantPaged(restaurantId, limit, offset)
+
+  suspend fun getCustomerOrdersForRestaurantPaged(restaurantId: Long, limit: Int, offset: Int): List<CustomerOrderEntity> =
+    qrDao.getCustomerOrdersForRestaurantPaged(restaurantId, limit, offset)
+
+  suspend fun getPaymentsPaged(limit: Int, offset: Int): List<SubscriptionPaymentEntity> =
+    subscriptionDao.getPaymentsPaged(limit, offset)
+
+  suspend fun getAuditLogsPaged(limit: Int, offset: Int): List<PaymentAuditLogEntity> =
+    subscriptionDao.getAuditLogsPaged(limit, offset)
+
   val allTables: Flow<List<TableEntity>> = dao.getAllTables()
   val allMenuItems: Flow<List<MenuItemEntity>> = dao.getAllMenuItems()
   val allOrders: Flow<List<OrderEntity>> = dao.getAllOrders()
@@ -27,6 +60,7 @@ class ElvoraRepository(
   val allSubscriptionPlans: Flow<List<SubscriptionPlanEntity>> = subscriptionDao.getAllPlans()
   val allSubscriptionPayments: Flow<List<SubscriptionPaymentEntity>> = subscriptionDao.getAllPayments()
   val allSubscriptions: Flow<List<RestaurantSubscriptionEntity>> = subscriptionDao.getAllSubscriptions()
+  val allPaymentAuditLogs: Flow<List<PaymentAuditLogEntity>> = subscriptionDao.getAllAuditLogs()
 
   fun getSubscriptionFlow(restaurantId: Long): Flow<RestaurantSubscriptionEntity?> =
     subscriptionDao.getSubscriptionFlow(restaurantId)
@@ -43,6 +77,15 @@ class ElvoraRepository(
   fun getPaymentsForRestaurant(restaurantId: Long): Flow<List<SubscriptionPaymentEntity>> =
     subscriptionDao.getPaymentsForRestaurant(restaurantId)
 
+  suspend fun getPaymentById(paymentId: Long): SubscriptionPaymentEntity? =
+    subscriptionDao.getPaymentById(paymentId)
+
+  suspend fun getActiveOrPendingPaymentByTransactionRef(txRef: String): SubscriptionPaymentEntity? =
+    subscriptionDao.getActiveOrPendingPaymentByTransactionRef(txRef)
+
+  suspend fun getPaymentByProofHash(hash: String): SubscriptionPaymentEntity? =
+    subscriptionDao.getPaymentByProofHash(hash)
+
   suspend fun insertPayment(payment: SubscriptionPaymentEntity): Long =
     subscriptionDao.insertPayment(payment)
 
@@ -55,6 +98,15 @@ class ElvoraRepository(
   suspend fun insertInvoice(invoice: SubscriptionInvoiceEntity): Long =
     subscriptionDao.insertInvoice(invoice)
 
+  fun getAuditLogsForPayment(paymentId: Long): Flow<List<PaymentAuditLogEntity>> =
+    subscriptionDao.getAuditLogsForPayment(paymentId)
+
+  suspend fun getAuditLogsForPaymentOnce(paymentId: Long): List<PaymentAuditLogEntity> =
+    subscriptionDao.getAuditLogsForPaymentOnce(paymentId)
+
+  suspend fun insertAuditLog(log: PaymentAuditLogEntity): Long =
+    subscriptionDao.insertAuditLog(log)
+
   suspend fun getPlanByName(name: String): SubscriptionPlanEntity? =
     subscriptionDao.getPlanByName(name)
 
@@ -65,6 +117,706 @@ class ElvoraRepository(
     } else {
       subscriptionDao.insertPlan(plan)
     }
+  }
+
+  /**
+   * Submits a QR payment claim, persists immutable audit entry, checks duplicate transaction IDs,
+   * duplicate screenshot hashes, amount mismatches, and runs server/bank API verification.
+   * NEVER activates a subscription solely because a screenshot was uploaded.
+   */
+  suspend fun submitAndVerifyQrPayment(
+    restaurantId: Long,
+    restaurantName: String,
+    customerName: String,
+    customerEmail: String,
+    planName: String,
+    submittedAmountNpr: Double,
+    durationMonths: Int,
+    paymentMethod: String,
+    transactionRef: String,
+    paymentDateTimeMillis: Long,
+    proofLocalPath: String,
+    proofFileName: String,
+    proofMimeType: String,
+    proofFileHashSha256: String,
+    fraudResult: com.example.payment.FraudAnalysisResult,
+    bankVerifier: com.example.payment.MachhapuchchhreBankVerifier
+  ): QrPaymentSubmissionOutcome = paymentMutex.withLock {
+    submitAndVerifyQrPaymentLocked(
+      restaurantId = restaurantId,
+      restaurantName = restaurantName,
+      customerName = customerName,
+      customerEmail = customerEmail,
+      planName = planName,
+      submittedAmountNpr = submittedAmountNpr,
+      durationMonths = durationMonths,
+      paymentMethod = paymentMethod,
+      transactionRef = transactionRef,
+      paymentDateTimeMillis = paymentDateTimeMillis,
+      proofLocalPath = proofLocalPath,
+      proofFileName = proofFileName,
+      proofMimeType = proofMimeType,
+      proofFileHashSha256 = proofFileHashSha256,
+      fraudResult = fraudResult,
+      bankVerifier = bankVerifier
+    )
+  }
+
+  private suspend fun submitAndVerifyQrPaymentLocked(
+    restaurantId: Long,
+    restaurantName: String,
+    customerName: String,
+    customerEmail: String,
+    planName: String,
+    submittedAmountNpr: Double,
+    durationMonths: Int,
+    paymentMethod: String,
+    transactionRef: String,
+    paymentDateTimeMillis: Long,
+    proofLocalPath: String,
+    proofFileName: String,
+    proofMimeType: String,
+    proofFileHashSha256: String,
+    fraudResult: com.example.payment.FraudAnalysisResult,
+    bankVerifier: com.example.payment.MachhapuchchhreBankVerifier
+  ): QrPaymentSubmissionOutcome {
+    val now = System.currentTimeMillis()
+    val cleanTxRef = transactionRef.trim()
+    val cleanName = customerName.trim()
+    val cleanEmail = customerEmail.trim()
+    val expectedAmount = com.example.payment.SubscriptionPlanCatalog.expectedPriceForPlan(planName) ?: submittedAmountNpr
+
+    val combinedFlags = fraudResult.flags.toMutableList()
+    var combinedRiskScore = fraudResult.riskScore
+
+    // Layer 1: Duplicate Transaction ID protection (against existing Pending/Verifying/Successful records)
+    val existingSameTx = subscriptionDao.getActiveOrPendingPaymentByTransactionRef(cleanTxRef)
+    if (existingSameTx != null) {
+      combinedFlags.add("Duplicate Transaction ID already recorded (#${existingSameTx.id}, status: ${existingSameTx.status})")
+      combinedRiskScore = maxOf(combinedRiskScore, 95)
+      val dupPayment = SubscriptionPaymentEntity(
+        restaurantId = restaurantId,
+        restaurantName = restaurantName,
+        planName = planName,
+        amountNpr = submittedAmountNpr,
+        billingDurationMonths = durationMonths,
+        paymentMethod = paymentMethod,
+        transactionReference = cleanTxRef,
+        proofImageUrl = proofLocalPath,
+        status = com.example.payment.PaymentStatuses.DUPLICATE_TRANSACTION,
+        submittedAtMillis = now,
+        verifiedAtMillis = now,
+        adminNotes = "Rejected automatically: Transaction ID '$cleanTxRef' was already submitted.",
+        customerName = cleanName,
+        customerEmail = cleanEmail,
+        paymentDateTimeMillis = paymentDateTimeMillis,
+        proofFileName = proofFileName,
+        proofMimeType = proofMimeType,
+        proofFileHashSha256 = proofFileHashSha256,
+        receivingAccount = bankVerifier.getConfigStatus().receivingAccount,
+        bankTransactionStatus = "DUPLICATE",
+        fraudRiskScore = combinedRiskScore,
+        fraudFlags = combinedFlags.distinct().joinToString(" | "),
+        verificationSource = "Duplicate Guard"
+      )
+      val id = subscriptionDao.insertPayment(dupPayment)
+      subscriptionDao.insertAuditLog(
+        PaymentAuditLogEntity(
+          paymentId = id,
+          restaurantId = restaurantId,
+          transactionReference = cleanTxRef,
+          action = "DUPLICATE_REJECTED",
+          previousStatus = "New",
+          newStatus = com.example.payment.PaymentStatuses.DUPLICATE_TRANSACTION,
+          actorName = cleanEmail.ifBlank { cleanName },
+          details = "Duplicate transaction ID '$cleanTxRef' detected against payment #${existingSameTx.id}."
+        )
+      )
+      return QrPaymentSubmissionOutcome(
+        savedPayment = dupPayment.copy(id = id),
+        activatedSubscription = false,
+        userMessage = "Your payment has been submitted successfully. We are verifying your transaction. Your subscription will activate after successful payment verification."
+      )
+    }
+
+    // Layer 2: Duplicate Proof File SHA-256 hash check (supporting fraud flag, never auto-approves)
+    if (proofFileHashSha256.isNotBlank()) {
+      val reusedProof = subscriptionDao.getPaymentByProofHash(proofFileHashSha256)
+      if (reusedProof != null) {
+        combinedFlags.add("Duplicate screenshot/PDF file hash matches submission #${reusedProof.id} (${reusedProof.transactionReference})")
+        combinedRiskScore = maxOf(combinedRiskScore, 85)
+      }
+    }
+
+    // Layer 3: Reject obvious critical fraud/amount/invalid TX syntax before activating anything
+    if (!com.example.payment.SubscriptionPlanCatalog.amountsMatchExactly(submittedAmountNpr, expectedAmount)) {
+      val rejectedPayment = SubscriptionPaymentEntity(
+        restaurantId = restaurantId,
+        restaurantName = restaurantName,
+        planName = planName,
+        amountNpr = submittedAmountNpr,
+        billingDurationMonths = durationMonths,
+        paymentMethod = paymentMethod,
+        transactionReference = cleanTxRef,
+        proofImageUrl = proofLocalPath,
+        status = com.example.payment.PaymentStatuses.PAYMENT_REJECTED,
+        submittedAtMillis = now,
+        verifiedAtMillis = now,
+        adminNotes = "Amount NPR %.2f does not match required NPR %.2f for $planName.".format(submittedAmountNpr, expectedAmount),
+        customerName = cleanName,
+        customerEmail = cleanEmail,
+        paymentDateTimeMillis = paymentDateTimeMillis,
+        proofFileName = proofFileName,
+        proofMimeType = proofMimeType,
+        proofFileHashSha256 = proofFileHashSha256,
+        receivingAccount = bankVerifier.getConfigStatus().receivingAccount,
+        bankTransactionStatus = "AMOUNT_MISMATCH",
+        fraudRiskScore = maxOf(combinedRiskScore, 90),
+        fraudFlags = combinedFlags.distinct().joinToString(" | "),
+        verificationSource = "Amount Guard"
+      )
+      val id = subscriptionDao.insertPayment(rejectedPayment)
+      subscriptionDao.insertAuditLog(
+        PaymentAuditLogEntity(
+          paymentId = id,
+          restaurantId = restaurantId,
+          transactionReference = cleanTxRef,
+          action = "AMOUNT_MISMATCH_REJECTED",
+          previousStatus = "New",
+          newStatus = com.example.payment.PaymentStatuses.PAYMENT_REJECTED,
+          actorName = "Verification Engine",
+          details = rejectedPayment.adminNotes
+        )
+      )
+      return QrPaymentSubmissionOutcome(
+        savedPayment = rejectedPayment.copy(id = id),
+        activatedSubscription = false,
+        userMessage = "Your payment has been submitted successfully. We are verifying your transaction. Your subscription will activate after successful payment verification."
+      )
+    }
+
+    // Save initial submission in Verifying state
+    val initialPayment = SubscriptionPaymentEntity(
+      restaurantId = restaurantId,
+      restaurantName = restaurantName,
+      planName = planName,
+      amountNpr = expectedAmount,
+      billingDurationMonths = durationMonths,
+      paymentMethod = paymentMethod,
+      transactionReference = cleanTxRef,
+      proofImageUrl = proofLocalPath,
+      status = com.example.payment.PaymentStatuses.VERIFYING,
+      submittedAtMillis = now,
+      adminNotes = "Submitted via Machhapuchchhre QR payment workflow; running verification...",
+      customerName = cleanName,
+      customerEmail = cleanEmail,
+      paymentDateTimeMillis = paymentDateTimeMillis,
+      proofFileName = proofFileName,
+      proofMimeType = proofMimeType,
+      proofFileHashSha256 = proofFileHashSha256,
+      receivingAccount = bankVerifier.getConfigStatus().receivingAccount,
+      fraudRiskScore = combinedRiskScore.coerceIn(0, 100),
+      fraudFlags = combinedFlags.distinct().joinToString(" | "),
+      verificationSource = "Machhapuchchhre Bank API"
+    )
+    val savedInitial = runInTransaction {
+      val paymentId = subscriptionDao.insertPayment(initialPayment)
+      val saved = initialPayment.copy(id = paymentId)
+      subscriptionDao.insertAuditLog(
+        PaymentAuditLogEntity(
+          paymentId = paymentId,
+          restaurantId = restaurantId,
+          transactionReference = cleanTxRef,
+          action = "SUBMITTED",
+          previousStatus = "New",
+          newStatus = com.example.payment.PaymentStatuses.VERIFYING,
+          actorName = cleanEmail.ifBlank { cleanName },
+          details = "Submitted NPR %,.0f for $planName (Proof: ${proofFileName.ifBlank { "none" }}, Fraud score: $combinedRiskScore/100)".format(expectedAmount)
+        )
+      )
+      saved
+    }
+
+    return verifyExistingPaymentWithBankApiLocked(
+      payment = savedInitial,
+      bankVerifier = bankVerifier,
+      actorName = "Automatic Bank API"
+    )
+  }
+
+  suspend fun verifyExistingPaymentWithBankApi(
+    payment: SubscriptionPaymentEntity,
+    bankVerifier: com.example.payment.MachhapuchchhreBankVerifier,
+    actorName: String = "Automatic Bank API"
+  ): QrPaymentSubmissionOutcome = paymentMutex.withLock {
+    verifyExistingPaymentWithBankApiLocked(payment, bankVerifier, actorName)
+  }
+
+  private suspend fun verifyExistingPaymentWithBankApiLocked(
+    payment: SubscriptionPaymentEntity,
+    bankVerifier: com.example.payment.MachhapuchchhreBankVerifier,
+    actorName: String = "Automatic Bank API"
+  ): QrPaymentSubmissionOutcome {
+    val expectedAmount = com.example.payment.SubscriptionPlanCatalog.expectedPriceForPlan(payment.planName)
+      ?: payment.amountNpr
+
+    if (payment.status != com.example.payment.PaymentStatuses.VERIFYING) {
+      subscriptionDao.updatePayment(payment.copy(status = com.example.payment.PaymentStatuses.VERIFYING))
+    }
+
+    val outcome = bankVerifier.verifyTransactionWithBank(
+      transactionId = payment.transactionReference,
+      expectedAmountNpr = expectedAmount,
+      customerEmail = payment.customerEmail,
+      planName = payment.planName
+    )
+
+    val now = System.currentTimeMillis()
+    return when (outcome) {
+      is com.example.payment.BankVerificationOutcome.Verified -> {
+        val approved = payment.copy(
+          status = com.example.payment.PaymentStatuses.PAYMENT_SUCCESSFUL,
+          verifiedAtMillis = now,
+          bankVerificationRef = outcome.bankReference,
+          bankTransactionStatus = outcome.bankStatus,
+          verifiedAmountNpr = outcome.verifiedAmountNpr,
+          receivingAccount = outcome.receivingAccount,
+          verificationSource = "Bank API",
+          requestedNewScreenshot = false,
+          adminNotes = outcome.summary
+        )
+        activateSubscriptionAtomic(
+          payment = approved,
+          actorName = actorName,
+          verificationAction = "BANK_API_VERIFIED",
+          previousStatus = payment.status,
+          bankVerifier = bankVerifier
+        )
+      }
+      is com.example.payment.BankVerificationOutcome.Rejected -> {
+        val failedPayment = payment.copy(
+          status = outcome.targetPaymentStatus,
+          verifiedAtMillis = now,
+          bankTransactionStatus = outcome.bankStatus,
+          verificationSource = "Bank API",
+          adminNotes = outcome.reason
+        )
+        subscriptionDao.updatePayment(failedPayment)
+        subscriptionDao.insertAuditLog(
+          PaymentAuditLogEntity(
+            paymentId = failedPayment.id,
+            restaurantId = failedPayment.restaurantId,
+            transactionReference = failedPayment.transactionReference,
+            action = "BANK_API_REJECTED",
+            previousStatus = payment.status,
+            newStatus = outcome.targetPaymentStatus,
+            actorName = actorName,
+            details = outcome.reason
+          )
+        )
+        QrPaymentSubmissionOutcome(
+          savedPayment = failedPayment,
+          activatedSubscription = false,
+          userMessage = outcome.reason
+        )
+      }
+      is com.example.payment.BankVerificationOutcome.GatewayUnavailable -> {
+        val pendingPayment = payment.copy(
+          status = com.example.payment.PaymentStatuses.PENDING_VERIFICATION,
+          bankTransactionStatus = "AWAITING_MANUAL_REVIEW",
+          verificationSource = "Admin Manual Fallback",
+          adminNotes = outcome.reason
+        )
+        subscriptionDao.updatePayment(pendingPayment)
+        subscriptionDao.insertAuditLog(
+          PaymentAuditLogEntity(
+            paymentId = pendingPayment.id,
+            restaurantId = pendingPayment.restaurantId,
+            transactionReference = pendingPayment.transactionReference,
+            action = "QUEUED_MANUAL_VERIFICATION",
+            previousStatus = payment.status,
+            newStatus = com.example.payment.PaymentStatuses.PENDING_VERIFICATION,
+            actorName = actorName,
+            details = outcome.reason
+          )
+        )
+        QrPaymentSubmissionOutcome(
+          savedPayment = pendingPayment,
+          activatedSubscription = false,
+          userMessage = "Your payment has been submitted successfully. We are verifying your transaction. Your subscription will activate after successful payment verification."
+        )
+      }
+    }
+  }
+
+  suspend fun processSignedPaymentWebhook(
+    rawPayloadJson: String,
+    providedSignatureHex: String,
+    bankVerifier: com.example.payment.MachhapuchchhreBankVerifier
+  ): Pair<Boolean, String> = paymentMutex.withLock {
+    if (!bankVerifier.verifyWebhookSignature(rawPayloadJson, providedSignatureHex)) {
+      return false to "Invalid webhook HMAC-SHA256 signature."
+    }
+    val payload = bankVerifier.parseWebhookPayload(rawPayloadJson)
+      ?: return false to "Malformed webhook JSON payload."
+    val txRef = payload.transactionId.trim()
+    if (txRef.isBlank()) return false to "Webhook missing transactionId."
+
+    val existing = subscriptionDao.getLatestPaymentByTransactionRef(txRef)
+      ?: return false to "No matching payment submission found for transaction '$txRef'."
+
+    if (com.example.payment.PaymentStatuses.isApproved(existing.status)) {
+      subscriptionDao.insertAuditLog(
+        PaymentAuditLogEntity(
+          paymentId = existing.id,
+          restaurantId = existing.restaurantId,
+          transactionReference = txRef,
+          action = "WEBHOOK_DUPLICATE_IGNORED",
+          previousStatus = existing.status,
+          newStatus = existing.status,
+          actorName = "Bank Webhook",
+          details = "Duplicate webhook received for already verified transaction '$txRef'; prevented duplicate activation."
+        )
+      )
+      return true to "Payment already verified; duplicate activation prevented."
+    }
+
+    val expectedAmount = com.example.payment.SubscriptionPlanCatalog.expectedPriceForPlan(existing.planName)
+      ?: existing.amountNpr
+    val evaluation = bankVerifier.evaluateBankResponse(
+      bankResponse = com.example.payment.BankVerifyResponse(
+        transactionId = payload.transactionId,
+        bankReference = payload.bankReference,
+        status = payload.status,
+        amount = payload.amount,
+        receivingAccount = payload.receivingAccount,
+        customerEmail = payload.customerEmail
+      ),
+      expectedTransactionId = existing.transactionReference,
+      expectedAmountNpr = expectedAmount,
+      expectedReceivingAccount = bankVerifier.getConfigStatus().receivingAccount,
+      expectedCustomerEmail = existing.customerEmail
+    )
+
+    val now = System.currentTimeMillis()
+    return when (evaluation) {
+      is com.example.payment.BankVerificationOutcome.Verified -> {
+        val verifiedPayment = existing.copy(
+          status = com.example.payment.PaymentStatuses.PAYMENT_SUCCESSFUL,
+          verifiedAtMillis = now,
+          bankVerificationRef = evaluation.bankReference,
+          bankTransactionStatus = evaluation.bankStatus,
+          verifiedAmountNpr = evaluation.verifiedAmountNpr,
+          receivingAccount = evaluation.receivingAccount,
+          webhookVerified = true,
+          verificationSource = "Signed Webhook",
+          requestedNewScreenshot = false,
+          adminNotes = "Webhook verified: ${evaluation.summary}"
+        )
+        activateSubscriptionAtomic(
+          payment = verifiedPayment,
+          actorName = "Bank Webhook",
+          verificationAction = "WEBHOOK_VERIFIED",
+          previousStatus = existing.status,
+          bankVerifier = bankVerifier
+        )
+        true to "Webhook verified and subscription activated for ${existing.restaurantName}."
+      }
+      is com.example.payment.BankVerificationOutcome.Rejected -> {
+        val failed = existing.copy(
+          status = evaluation.targetPaymentStatus,
+          verifiedAtMillis = now,
+          bankTransactionStatus = evaluation.bankStatus,
+          webhookVerified = true,
+          verificationSource = "Signed Webhook",
+          adminNotes = evaluation.reason
+        )
+        subscriptionDao.updatePayment(failed)
+        subscriptionDao.insertAuditLog(
+          PaymentAuditLogEntity(
+            paymentId = failed.id,
+            restaurantId = failed.restaurantId,
+            transactionReference = failed.transactionReference,
+            action = "WEBHOOK_REJECTED",
+            previousStatus = existing.status,
+            newStatus = evaluation.targetPaymentStatus,
+            actorName = "Bank Webhook",
+            details = evaluation.reason
+          )
+        )
+        false to evaluation.reason
+      }
+      is com.example.payment.BankVerificationOutcome.GatewayUnavailable -> {
+        subscriptionDao.updatePayment(
+          existing.copy(
+            status = com.example.payment.PaymentStatuses.PENDING_VERIFICATION,
+            webhookVerified = true,
+            adminNotes = evaluation.reason
+          )
+        )
+        true to evaluation.reason
+      }
+    }
+  }
+
+  suspend fun adminApprovePaymentManually(
+    payment: SubscriptionPaymentEntity,
+    adminName: String,
+    adminNotes: String,
+    bankVerifier: com.example.payment.MachhapuchchhreBankVerifier
+  ): QrPaymentSubmissionOutcome = paymentMutex.withLock {
+    val latest = subscriptionDao.getPaymentById(payment.id) ?: payment
+    if (com.example.payment.PaymentStatuses.isApproved(latest.status)) {
+      return@withLock QrPaymentSubmissionOutcome(
+        savedPayment = latest,
+        activatedSubscription = false,
+        userMessage = "Payment #${latest.id} is already approved and active."
+      )
+    }
+    if (latest.status == com.example.payment.PaymentStatuses.DUPLICATE_TRANSACTION) {
+      return@withLock QrPaymentSubmissionOutcome(
+        savedPayment = latest,
+        activatedSubscription = false,
+        userMessage = "Duplicate Transaction ID cannot be approved."
+      )
+    }
+
+    val expectedAmount = com.example.payment.SubscriptionPlanCatalog.expectedPriceForPlan(latest.planName)
+      ?: latest.amountNpr
+    if (!com.example.payment.SubscriptionPlanCatalog.amountsMatchExactly(latest.amountNpr, expectedAmount)) {
+      val rejected = latest.copy(
+        status = com.example.payment.PaymentStatuses.PAYMENT_REJECTED,
+        verifiedAtMillis = System.currentTimeMillis(),
+        adminNotes = "Cannot approve: amount NPR %.2f != expected NPR %.2f".format(latest.amountNpr, expectedAmount)
+      )
+      subscriptionDao.updatePayment(rejected)
+      return@withLock QrPaymentSubmissionOutcome(
+        savedPayment = rejected,
+        activatedSubscription = false,
+        userMessage = rejected.adminNotes
+      )
+    }
+
+    val now = System.currentTimeMillis()
+    val updated = latest.copy(
+      status = com.example.payment.PaymentStatuses.PAYMENT_SUCCESSFUL,
+      verifiedAtMillis = now,
+      verifiedAmountNpr = latest.amountNpr,
+      bankTransactionStatus = latest.bankTransactionStatus.ifBlank { "MANUAL_VERIFIED" },
+      verificationSource = "Admin Manual",
+      requestedNewScreenshot = false,
+      adminNotes = adminNotes.ifBlank { "Manually verified by Super Admin" }
+    )
+    activateSubscriptionAtomic(
+      payment = updated,
+      actorName = adminName.ifBlank { "Super Admin" },
+      verificationAction = "ADMIN_APPROVED",
+      previousStatus = latest.status,
+      bankVerifier = bankVerifier
+    )
+  }
+
+  suspend fun adminRejectPayment(
+    payment: SubscriptionPaymentEntity,
+    adminName: String,
+    reason: String
+  ): SubscriptionPaymentEntity {
+    val now = System.currentTimeMillis()
+    val cleanReason = reason.trim().ifBlank { "Rejected during payment verification" }
+    val rejected = payment.copy(
+      status = com.example.payment.PaymentStatuses.PAYMENT_REJECTED,
+      verifiedAtMillis = now,
+      requestedNewScreenshot = false,
+      adminNotes = cleanReason,
+      verificationSource = "Admin Manual"
+    )
+    subscriptionDao.updatePayment(rejected)
+    subscriptionDao.insertAuditLog(
+      PaymentAuditLogEntity(
+        paymentId = payment.id,
+        restaurantId = payment.restaurantId,
+        transactionReference = payment.transactionReference,
+        action = "ADMIN_REJECTED",
+        previousStatus = payment.status,
+        newStatus = com.example.payment.PaymentStatuses.PAYMENT_REJECTED,
+        actorName = adminName.ifBlank { "Super Admin" },
+        details = cleanReason
+      )
+    )
+    return rejected
+  }
+
+  suspend fun adminRequestNewScreenshot(
+    payment: SubscriptionPaymentEntity,
+    adminName: String,
+    note: String
+  ): SubscriptionPaymentEntity {
+    val cleanNote = note.trim().ifBlank { "Please upload a clearer screenshot or PDF showing the transaction ID and amount." }
+    val updated = payment.copy(
+      status = com.example.payment.PaymentStatuses.PENDING_VERIFICATION,
+      requestedNewScreenshot = true,
+      adminNotes = "New proof requested: $cleanNote"
+    )
+    subscriptionDao.updatePayment(updated)
+    subscriptionDao.insertAuditLog(
+      PaymentAuditLogEntity(
+        paymentId = payment.id,
+        restaurantId = payment.restaurantId,
+        transactionReference = payment.transactionReference,
+        action = "SCREENSHOT_REQUESTED",
+        previousStatus = payment.status,
+        newStatus = com.example.payment.PaymentStatuses.PENDING_VERIFICATION,
+        actorName = adminName.ifBlank { "Super Admin" },
+        details = cleanNote
+      )
+    )
+    return updated
+  }
+
+  suspend fun resubmitProofScreenshot(
+    payment: SubscriptionPaymentEntity,
+    proofLocalPath: String,
+    proofFileName: String,
+    proofMimeType: String,
+    proofFileHashSha256: String,
+    fraudResult: com.example.payment.FraudAnalysisResult,
+    actorName: String
+  ): SubscriptionPaymentEntity {
+    val updated = payment.copy(
+      proofImageUrl = proofLocalPath,
+      proofFileName = proofFileName,
+      proofMimeType = proofMimeType,
+      proofFileHashSha256 = proofFileHashSha256,
+      fraudRiskScore = fraudResult.riskScore,
+      fraudFlags = fraudResult.summary,
+      requestedNewScreenshot = false,
+      status = com.example.payment.PaymentStatuses.PENDING_VERIFICATION,
+      adminNotes = "Updated payment evidence uploaded ($proofFileName). Awaiting verification."
+    )
+    subscriptionDao.updatePayment(updated)
+    subscriptionDao.insertAuditLog(
+      PaymentAuditLogEntity(
+        paymentId = payment.id,
+        restaurantId = payment.restaurantId,
+        transactionReference = payment.transactionReference,
+        action = "SCREENSHOT_RESUBMITTED",
+        previousStatus = payment.status,
+        newStatus = com.example.payment.PaymentStatuses.PENDING_VERIFICATION,
+        actorName = actorName,
+        details = "Re-uploaded payment proof: $proofFileName"
+      )
+    )
+    return updated
+  }
+
+  private suspend fun activateSubscriptionAtomic(
+    payment: SubscriptionPaymentEntity,
+    actorName: String,
+    verificationAction: String,
+    previousStatus: String,
+    bankVerifier: com.example.payment.MachhapuchchhreBankVerifier
+  ): QrPaymentSubmissionOutcome {
+    val now = System.currentTimeMillis()
+    val newExpiry = run {
+      val currentSub = subscriptionDao.getSubscriptionForRestaurant(payment.restaurantId)
+      val baseTime = if (currentSub != null && currentSub.expiryDateMillis > now && !currentSub.status.contains("Trial", ignoreCase = true)) {
+        currentSub.expiryDateMillis
+      } else {
+        now
+      }
+      val durationMonths = payment.billingDurationMonths.takeIf { it > 0 }
+        ?: com.example.payment.SubscriptionPlanCatalog.durationMonthsForPlan(payment.planName)
+      val durationDays = (durationMonths.coerceAtLeast(1) * 30L)
+      baseTime + (durationDays * 24L * 60L * 60L * 1000L)
+    }
+
+    val dateStr = java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(newExpiry))
+    val emailResult = bankVerifier.sendConfirmationEmailIfConfigured(
+      toEmail = payment.customerEmail,
+      customerName = payment.customerName.ifBlank { payment.restaurantName },
+      planName = payment.planName,
+      amountNpr = payment.amountNpr,
+      transactionRef = payment.transactionReference,
+      expiryDateFormatted = dateStr
+    )
+
+    val finalPayment = runInTransaction {
+      val currentSub = subscriptionDao.getSubscriptionForRestaurant(payment.restaurantId)
+      val durationMonths = payment.billingDurationMonths.takeIf { it > 0 }
+        ?: com.example.payment.SubscriptionPlanCatalog.durationMonthsForPlan(payment.planName)
+      val isAdvanced = payment.planName.contains("Advanced", ignoreCase = true)
+      val targetSubStatus = if (isAdvanced) "Active – Advanced" else "Active – Standard"
+
+      val updatedSub = (currentSub ?: RestaurantSubscriptionEntity(
+        restaurantId = payment.restaurantId,
+        planName = payment.planName,
+        status = targetSubStatus,
+        startDateMillis = now,
+        expiryDateMillis = newExpiry
+      )).copy(
+        planName = payment.planName,
+        status = targetSubStatus,
+        startDateMillis = if (currentSub == null || currentSub.status.contains("Trial", ignoreCase = true)) now else currentSub.startDateMillis,
+        expiryDateMillis = newExpiry,
+        billingDurationMonths = durationMonths,
+        priceNpr = payment.amountNpr
+      )
+      if (currentSub != null) {
+        subscriptionDao.updateSubscription(updatedSub)
+      } else {
+        subscriptionDao.insertSubscription(updatedSub)
+      }
+
+      val rest = saasDao.getRestaurantById(payment.restaurantId)
+      if (rest != null) {
+        saasDao.updateRestaurant(
+          rest.copy(
+            subscriptionPlan = payment.planName,
+            subscriptionStatus = "Active"
+          )
+        )
+      }
+
+      val invoiceNumber = "INV-ELV-${(10000..99999).random()}"
+      subscriptionDao.insertInvoice(
+        SubscriptionInvoiceEntity(
+          invoiceNumber = invoiceNumber,
+          restaurantId = payment.restaurantId,
+          restaurantName = payment.restaurantName,
+          planName = payment.planName,
+          amountNpr = payment.amountNpr,
+          paymentMethod = payment.paymentMethod,
+          issuedAtMillis = now,
+          expiryDateMillis = newExpiry
+        )
+      )
+
+      val persistedPayment = payment.copy(
+        status = com.example.payment.PaymentStatuses.PAYMENT_SUCCESSFUL,
+        emailConfirmationStatus = emailResult
+      )
+      subscriptionDao.updatePayment(persistedPayment)
+
+      subscriptionDao.insertAuditLog(
+        PaymentAuditLogEntity(
+          paymentId = persistedPayment.id,
+          restaurantId = persistedPayment.restaurantId,
+          transactionReference = persistedPayment.transactionReference,
+          action = verificationAction,
+          previousStatus = previousStatus,
+          newStatus = com.example.payment.PaymentStatuses.PAYMENT_SUCCESSFUL,
+          actorName = actorName,
+          details = "Verified NPR %,.0f. Activated '${payment.planName}' until $dateStr. Invoice: $invoiceNumber. $emailResult".format(payment.amountNpr)
+        )
+      )
+      persistedPayment
+    }
+
+    return QrPaymentSubmissionOutcome(
+      savedPayment = finalPayment,
+      activatedSubscription = true,
+      userMessage = "Payment Successful! ${payment.planName} activated until $dateStr."
+    )
   }
 
   // QR Flows
@@ -399,42 +1151,43 @@ class ElvoraRepository(
     paymentMethod: String,
     discountAmount: Double,
     submissionKey: String
-  ): PlaceCustomerOrderResult {
-    if (cartLines.isEmpty()) {
-      return PlaceCustomerOrderResult(false, "Your cart is empty.")
-    }
-
-    // Duplicate submission protection
-    val duplicate = qrDao.getCustomerOrderBySubmissionKey(submissionKey)
-    if (duplicate != null) {
-      return PlaceCustomerOrderResult(true, "Order ${duplicate.orderNumber} already submitted.", duplicate)
-    }
-
-    val settings = getOrCreateQrSettings(restaurantId)
-    if (!settings.qrOrderingEnabled || !settings.selfOrderingEnabled) {
-      return PlaceCustomerOrderResult(false, "Self-ordering is currently disabled by the restaurant.")
-    }
-    if (paymentMethod == "Online Payment" && !settings.onlinePaymentEnabled) {
-      return PlaceCustomerOrderResult(false, "Online payment is not enabled for this restaurant.")
-    }
-
-    // Server-side validation of menu items, multi-tenant isolation, and price calculation
-    data class VerifiedLine(
-      val dbItem: MenuItemEntity,
-      val line: CustomerCartLine,
-      val verifiedExtra: Double,
-      val verifiedCustomizations: List<CartItemCustomization>,
-      val unitTotal: Double,
-      val lineTotal: Double
-    )
-
-    val verifiedLines = mutableListOf<VerifiedLine>()
-    for (line in cartLines) {
-      val dbItem = dao.getMenuItemForRestaurant(line.menuItem.id, restaurantId)
-        ?: return PlaceCustomerOrderResult(false, "Item '${line.menuItem.name}' does not belong to this restaurant.")
-      if (!dbItem.isAvailable) {
-        return PlaceCustomerOrderResult(false, "'${dbItem.name}' is currently sold out.")
+  ): PlaceCustomerOrderResult = orderMutex.withLock {
+    runInTransaction {
+      if (cartLines.isEmpty()) {
+        return@runInTransaction PlaceCustomerOrderResult(false, "Your cart is empty.")
       }
+
+      // Duplicate submission protection
+      val duplicate = qrDao.getCustomerOrderBySubmissionKey(submissionKey)
+      if (duplicate != null) {
+        return@runInTransaction PlaceCustomerOrderResult(true, "Order ${duplicate.orderNumber} already submitted.", duplicate)
+      }
+
+      val settings = getOrCreateQrSettings(restaurantId)
+      if (!settings.qrOrderingEnabled || !settings.selfOrderingEnabled) {
+        return@runInTransaction PlaceCustomerOrderResult(false, "Self-ordering is currently disabled by the restaurant.")
+      }
+      if (paymentMethod == "Online Payment" && !settings.onlinePaymentEnabled) {
+        return@runInTransaction PlaceCustomerOrderResult(false, "Online payment is not enabled for this restaurant.")
+      }
+
+      // Server-side validation of menu items, multi-tenant isolation, and price calculation
+      data class VerifiedLine(
+        val dbItem: MenuItemEntity,
+        val line: CustomerCartLine,
+        val verifiedExtra: Double,
+        val verifiedCustomizations: List<CartItemCustomization>,
+        val unitTotal: Double,
+        val lineTotal: Double
+      )
+
+      val verifiedLines = mutableListOf<VerifiedLine>()
+      for (line in cartLines) {
+        val dbItem = dao.getMenuItemForRestaurant(line.menuItem.id, restaurantId)
+          ?: return@runInTransaction PlaceCustomerOrderResult(false, "Item '${line.menuItem.name}' does not belong to this restaurant.")
+        if (!dbItem.isAvailable) {
+          return@runInTransaction PlaceCustomerOrderResult(false, "'${dbItem.name}' is currently sold out.")
+        }
       val qty = line.quantity.coerceAtLeast(1)
       val allowedSizes = MenuCustomizationParser.parseOptionPairs(dbItem.sizesConfig)
       val allowedAddons = MenuCustomizationParser.parseOptionPairs(dbItem.addonsConfig)
@@ -481,7 +1234,7 @@ class ElvoraRepository(
 
     val subtotal = verifiedLines.sumOf { it.lineTotal }
     if (subtotal < settings.minimumOrderAmount) {
-      return PlaceCustomerOrderResult(
+      return@runInTransaction PlaceCustomerOrderResult(
         false,
         "Minimum order amount is ${String.format("%,.0f", settings.minimumOrderAmount)}."
       )
@@ -633,7 +1386,8 @@ class ElvoraRepository(
     )
 
     val savedOrder = customerOrder.copy(id = custOrderId)
-    return PlaceCustomerOrderResult(true, "Your order has been placed successfully!", savedOrder)
+    PlaceCustomerOrderResult(true, "Your order has been placed successfully!", savedOrder)
+    }
   }
 
   suspend fun updateCustomerOrderStatus(
@@ -641,84 +1395,91 @@ class ElvoraRepository(
     newStatus: String,
     updatedBy: String = "Staff",
     note: String = ""
-  ) {
-    val now = System.currentTimeMillis()
-    val updatedPaymentStatus = if (newStatus == "Completed") "Paid" else customerOrder.paymentStatus
-    qrDao.updateCustomerOrder(
-      customerOrder.copy(
-        status = newStatus,
-        paymentStatus = updatedPaymentStatus,
-        updatedAt = now
-      )
-    )
-    qrDao.insertStatusHistory(
-      CustomerOrderStatusHistoryEntity(
-        customerOrderId = customerOrder.id,
-        status = newStatus,
-        note = note.ifBlank { "Status updated to $newStatus" },
-        updatedBy = updatedBy,
-        timestamp = now
-      )
-    )
-
-    // Record sale transaction if unpaid and now Completed
-    if (newStatus == "Completed" && customerOrder.paymentStatus != "Paid") {
-      dao.insertTransaction(
-        TransactionEntity(
-          type = "Sale",
-          title = "QR Order #${customerOrder.orderNumber} Settled",
-          amount = customerOrder.grandTotal,
-          paymentMethod = customerOrder.paymentMethod
-        )
-      )
-    }
-
-    // Sync POS OrderEntity
-    customerOrder.posOrderId?.let { posId ->
-      dao.getOrderById(posId)?.let { posOrder ->
-        dao.updateOrder(posOrder.copy(status = CustomerOrderStatuses.toPosStatus(newStatus)))
-      }
-    }
-
-    // Free table if completed or cancelled
-    if ((newStatus == "Completed" || newStatus == "Cancelled") && customerOrder.tableId != null) {
-      dao.getTableById(customerOrder.tableId)?.let { table ->
-        dao.updateTable(table.copy(status = "Available", currentOrderId = null))
-      }
-    }
-  }
-
-  suspend fun syncCustomerOrderFromPosOrder(posOrderId: Long, newPosStatus: String) {
-    val custOrder = qrDao.getCustomerOrderByPosId(posOrderId) ?: return
-    val mapped = CustomerOrderStatuses.fromPosStatus(newPosStatus, custOrder.status)
-    if (mapped != custOrder.status) {
+  ) = orderMutex.withLock {
+    runInTransaction {
+      val latest = qrDao.getCustomerOrderById(customerOrder.id) ?: customerOrder
       val now = System.currentTimeMillis()
+      val updatedPaymentStatus = if (newStatus == "Completed") "Paid" else latest.paymentStatus
       qrDao.updateCustomerOrder(
-        custOrder.copy(
-          status = mapped,
-          paymentStatus = if (mapped == "Completed") "Paid" else custOrder.paymentStatus,
+        latest.copy(
+          status = newStatus,
+          paymentStatus = updatedPaymentStatus,
           updatedAt = now
         )
       )
       qrDao.insertStatusHistory(
         CustomerOrderStatusHistoryEntity(
-          customerOrderId = custOrder.id,
-          status = mapped,
-          note = "Kitchen updated status to $mapped",
-          updatedBy = "Kitchen (KDS)",
+          customerOrderId = latest.id,
+          status = newStatus,
+          note = note.ifBlank { "Status updated to $newStatus" },
+          updatedBy = updatedBy,
           timestamp = now
         )
       )
+
+      // Record sale transaction if unpaid and now Completed
+      if (newStatus == "Completed" && latest.paymentStatus != "Paid") {
+        dao.insertTransaction(
+          TransactionEntity(
+            type = "Sale",
+            title = "QR Order #${latest.orderNumber} Settled",
+            amount = latest.grandTotal,
+            paymentMethod = latest.paymentMethod
+          )
+        )
+      }
+
+      // Sync POS OrderEntity
+      latest.posOrderId?.let { posId ->
+        dao.getOrderById(posId)?.let { posOrder ->
+          dao.updateOrder(posOrder.copy(status = CustomerOrderStatuses.toPosStatus(newStatus)))
+        }
+      }
+
+      // Free table if completed or cancelled
+      if ((newStatus == "Completed" || newStatus == "Cancelled") && latest.tableId != null) {
+        dao.getTableById(latest.tableId)?.let { table ->
+          dao.updateTable(table.copy(status = "Available", currentOrderId = null))
+        }
+      }
     }
   }
 
-  suspend fun closeDiningSession(session: DiningSessionEntity) {
-    qrDao.updateDiningSession(
-      session.copy(status = "Closed", closedAt = System.currentTimeMillis())
-    )
-    session.tableId?.let { tId ->
-      dao.getTableById(tId)?.let { table ->
-        dao.updateTable(table.copy(status = "Available", currentOrderId = null))
+  suspend fun syncCustomerOrderFromPosOrder(posOrderId: Long, newPosStatus: String) = orderMutex.withLock {
+    runInTransaction {
+      val custOrder = qrDao.getCustomerOrderByPosId(posOrderId) ?: return@runInTransaction
+      val mapped = CustomerOrderStatuses.fromPosStatus(newPosStatus, custOrder.status)
+      if (mapped != custOrder.status) {
+        val now = System.currentTimeMillis()
+        qrDao.updateCustomerOrder(
+          custOrder.copy(
+            status = mapped,
+            paymentStatus = if (mapped == "Completed") "Paid" else custOrder.paymentStatus,
+            updatedAt = now
+          )
+        )
+        qrDao.insertStatusHistory(
+          CustomerOrderStatusHistoryEntity(
+            customerOrderId = custOrder.id,
+            status = mapped,
+            note = "Kitchen updated status to $mapped",
+            updatedBy = "Kitchen (KDS)",
+            timestamp = now
+          )
+        )
+      }
+    }
+  }
+
+  suspend fun closeDiningSession(session: DiningSessionEntity) = orderMutex.withLock {
+    runInTransaction {
+      qrDao.updateDiningSession(
+        session.copy(status = "Closed", closedAt = System.currentTimeMillis())
+      )
+      session.tableId?.let { tId ->
+        dao.getTableById(tId)?.let { table ->
+          dao.updateTable(table.copy(status = "Available", currentOrderId = null))
+        }
       }
     }
   }

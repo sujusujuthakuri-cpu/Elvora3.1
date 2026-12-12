@@ -1,9 +1,16 @@
 package com.example.data
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "tenant_users")
+@Entity(
+  tableName = "tenant_users",
+  indices = [
+    Index(name = "idx_users_email", value = ["email"]),
+    Index(name = "idx_users_phone", value = ["phone"])
+  ]
+)
 data class TenantUserEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val fullName: String,
@@ -15,7 +22,14 @@ data class TenantUserEntity(
   val isSuperAdmin: Boolean = false
 )
 
-@Entity(tableName = "restaurant_tenants")
+@Entity(
+  tableName = "restaurant_tenants",
+  indices = [
+    Index(name = "idx_tenants_owner", value = ["ownerId"]),
+    Index(name = "idx_tenants_token", value = ["restaurantToken"]),
+    Index(name = "idx_tenants_status", value = ["subscriptionStatus"])
+  ]
+)
 data class RestaurantTenantEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val ownerId: Long,

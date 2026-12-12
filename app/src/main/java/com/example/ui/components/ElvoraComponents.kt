@@ -106,12 +106,12 @@ fun ElvoraTopAppBar(
       Row(verticalAlignment = Alignment.CenterVertically) {
         Image(
           painter = painterResource(id = R.drawable.ic_elvora_logo),
-          contentDescription = "ALVORAZ Logo",
+          contentDescription = "ELVORA Logo",
           modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp))
         )
         Spacer(modifier = Modifier.width(10.dp))
         Column {
-          Text("ALVORAZ", fontWeight = FontWeight.Bold, fontSize = 17.sp, letterSpacing = 1.5.sp)
+          Text("ELVORA", fontWeight = FontWeight.Bold, fontSize = 17.sp, letterSpacing = 1.5.sp)
           Text(title, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
       }
@@ -278,7 +278,7 @@ fun QuickActionBottomSheet(
       verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
       Text(
-        "ALVORAZ Quick Action Center",
+        "ELVORA Quick Action Center",
         fontWeight = FontWeight.Bold,
         fontSize = 18.sp,
         color = MaterialTheme.colorScheme.onSurface
@@ -371,7 +371,7 @@ fun GlobalSearchDialog(
       "ShiftClosing" to "Staff Shift Handover & Cash Closing",
       "WasteTracker" to "Food Waste & Expiry Tracker",
       "KDS" to "Kitchen Display System (KDS)",
-      "SoundSettings" to "Smart Voice & Sound Alerts Dashboard",
+      "SoundSettings" to "Order Notification & Sound Alerts",
       "Finance" to "Finance & P&L Transactions",
       "Customers" to "Customer Directory",
       "Staff" to "Staff & Payroll",
@@ -388,7 +388,7 @@ fun GlobalSearchDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Search ALVORAZ", fontWeight = FontWeight.Bold) },
+    title = { Text("Search ELVORA", fontWeight = FontWeight.Bold) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
@@ -432,34 +432,98 @@ fun NotificationsDialog(
   delayedOrders: List<OrderEntity>,
   pendingShifts: List<ShiftClosingEntity>,
   newQrOrders: List<CustomerOrderEntity> = emptyList(),
+  newQrOrderItemSummaries: Map<Long, String> = emptyMap(),
+  activePosOrders: List<OrderEntity> = emptyList(),
   onDismiss: () -> Unit,
   onOpenLowStock: () -> Unit,
   onOpenKds: () -> Unit,
   onOpenShiftClosing: () -> Unit,
-  onOpenQrOrders: () -> Unit = {}
+  onOpenQrOrders: () -> Unit = {},
+  onOpenOrders: () -> Unit = {}
 ) {
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Notifications & Alerts", fontWeight = FontWeight.Bold) },
+    title = {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        Image(
+          painter = painterResource(id = R.drawable.ic_elvora_logo),
+          contentDescription = "ELVORA Logo",
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp))
+        )
+        Text("Notifications & Alerts", fontWeight = FontWeight.Bold)
+      }
+    },
     text = {
       Column(
-        modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+        modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
-        if (lowStockItems.isEmpty() && delayedOrders.isEmpty() && pendingShifts.isEmpty() && newQrOrders.isEmpty()) {
+        if (lowStockItems.isEmpty() && delayedOrders.isEmpty() && pendingShifts.isEmpty() && newQrOrders.isEmpty() && activePosOrders.isEmpty()) {
           Text("You are all caught up! No active alerts.", color = ElvoraGrayText, fontSize = 14.sp)
         } else {
           newQrOrders.forEach { qrOrd ->
+            val itemsText = newQrOrderItemSummaries[qrOrd.id].orEmpty().ifBlank { "Tap to view ordered items" }
             Card(
               modifier = Modifier.fillMaxWidth().clickable { onOpenQrOrders() },
               colors = CardDefaults.cardColors(containerColor = ElvoraGreen.copy(alpha = 0.12f)),
               shape = RoundedCornerShape(10.dp)
             ) {
-              Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Default.QrCode2, contentDescription = null, tint = ElvoraGreen)
-                Column(modifier = Modifier.weight(1f)) {
-                  Text("New QR Order ${qrOrd.orderNumber}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = ElvoraGreen)
-                  Text("${qrOrd.tableNumber} • ${qrOrd.customerName} • Tap to accept", fontSize = 12.sp)
+              Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Default.QrCode2, contentDescription = null, tint = ElvoraGreen, modifier = Modifier.padding(top = 2.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                  Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(shape = RoundedCornerShape(5.dp), color = ElvoraCharcoal) {
+                      Text(qrOrd.tableNumber, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                    }
+                    Text("QR Order ${qrOrd.orderNumber}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = ElvoraGreen)
+                  }
+                  Text("Food: $itemsText", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                  Text("Guest: ${qrOrd.customerName} • Tap to accept", fontSize = 11.sp, color = ElvoraGrayText)
+                }
+              }
+            }
+          }
+          activePosOrders.forEach { order ->
+            Card(
+              modifier = Modifier.fillMaxWidth().clickable { onOpenOrders() },
+              colors = CardDefaults.cardColors(containerColor = ElvoraBlue.copy(alpha = 0.10f)),
+              shape = RoundedCornerShape(10.dp)
+            ) {
+              Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Default.Restaurant, contentDescription = null, tint = ElvoraBlue, modifier = Modifier.padding(top = 2.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                  Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(shape = RoundedCornerShape(5.dp), color = ElvoraCharcoal) {
+                      Text(order.tableName, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                    }
+                    Text("${order.orderNumber} (${order.status})", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = ElvoraBlue)
+                  }
+                  Text("Food: ${order.itemsSummary}", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+              }
+            }
+          }
+          delayedOrders.forEach { order ->
+            Card(
+              modifier = Modifier.fillMaxWidth().clickable { onOpenKds() },
+              colors = CardDefaults.cardColors(containerColor = ElvoraYellow.copy(alpha = 0.15f)),
+              shape = RoundedCornerShape(10.dp)
+            ) {
+              Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Default.Schedule, contentDescription = null, tint = ElvoraYellow, modifier = Modifier.padding(top = 2.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                  Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(shape = RoundedCornerShape(5.dp), color = ElvoraCharcoal) {
+                      Text(order.tableName, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                    }
+                    Text("Delayed Kitchen ${order.orderNumber}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                  }
+                  Text("Food: ${order.itemsSummary}", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                  Text("Waiting > 12m • Tap for Kitchen Display", fontSize = 11.sp, color = ElvoraGrayText)
                 }
               }
             }
@@ -475,21 +539,6 @@ fun NotificationsDialog(
                 Column(modifier = Modifier.weight(1f)) {
                   Text("${item.itemName} Running Low", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = ElvoraPrimary)
                   Text("Only ${item.currentStock} ${item.unit} left (Min: ${item.minStock})", fontSize = 12.sp)
-                }
-              }
-            }
-          }
-          delayedOrders.forEach { order ->
-            Card(
-              modifier = Modifier.fillMaxWidth().clickable { onOpenKds() },
-              colors = CardDefaults.cardColors(containerColor = ElvoraYellow.copy(alpha = 0.15f)),
-              shape = RoundedCornerShape(10.dp)
-            ) {
-              Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Default.Schedule, contentDescription = null, tint = ElvoraYellow)
-                Column(modifier = Modifier.weight(1f)) {
-                  Text("Delayed Kitchen Ticket ${order.orderNumber}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                  Text("${order.tableName} • Waiting > 12m", fontSize = 12.sp)
                 }
               }
             }

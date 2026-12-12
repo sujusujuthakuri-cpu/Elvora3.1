@@ -9,7 +9,7 @@ import org.junit.Test
 class SubscriptionSystemUnitTest {
 
   @Test
-  fun `verify official ALVORAZ standard subscription pricing`() {
+  fun `verify official ELVORA standard subscription pricing`() {
     val standard6M = SubscriptionPlanEntity(
       planName = "Standard",
       billingDurationMonths = 6,
@@ -95,7 +95,7 @@ class SubscriptionSystemUnitTest {
 
     val payment = SubscriptionPaymentEntity(
       restaurantId = 1L,
-      restaurantName = "ALVORAZ Bistro",
+      restaurantName = "ELVORA Bistro",
       planName = "Standard",
       amountNpr = 6580.0,
       billingDurationMonths = 6,

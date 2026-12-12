@@ -21,22 +21,29 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.components.QrPaymentVerificationDialog
 import com.example.ui.theme.*
+import com.example.ui.viewmodel.ElvoraScreen
+import com.example.ui.viewmodel.ElvoraViewModel
+import com.example.ui.viewmodel.SaasAuthScreen
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SubscriptionPlanScreen(
   onBackClick: () -> Unit,
-  onPlanSelected: (String) -> Unit
+  onPlanSelected: (String) -> Unit,
+  viewModel: ElvoraViewModel? = null
 ) {
   var selectedPlan by remember { mutableStateOf("Free Trial") }
+  var showQrCheckoutForPlan by remember { mutableStateOf<String?>(null) }
+  var confirmationMessage by remember { mutableStateOf<String?>(null) }
 
   Scaffold(
     topBar = {
       TopAppBar(
         title = {
           Column {
-            Text("Select ALVORAZ Edition", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("Select ELVORA Edition", fontWeight = FontWeight.Bold, fontSize = 18.sp)
             Text("Official Restaurant SaaS Pricing (Nepal)", fontSize = 11.sp, color = ElvoraGold)
           }
         },
@@ -92,7 +99,7 @@ fun SubscriptionPlanScreen(
       item {
         AlvorazPlanSelectionCard(
           badge = "Zero Payment Required",
-          title = "ALVORAZ Standard — Free Trial",
+          title = "ELVORA Standard — Free Trial",
           duration = "15 Days Free",
           priceFormatted = "NPR 0",
           description = "Full platform access for 15 days. Single-use trial for new restaurants. Never deletes data upon expiration.",
@@ -112,7 +119,7 @@ fun SubscriptionPlanScreen(
       item {
         AlvorazPlanSelectionCard(
           badge = "Semi-Annual Billing",
-          title = "ALVORAZ Standard (6 Months)",
+          title = "ELVORA Standard (6 Months)",
           duration = "6 Months Validity",
           priceFormatted = "NPR 6,580",
           description = "Complete restaurant management package with continuous updates and automatic cloud backups.",
@@ -134,7 +141,7 @@ fun SubscriptionPlanScreen(
         AlvorazPlanSelectionCard(
           badge = "Best Value — Save 25%",
           badgeColor = ElvoraTerracotta,
-          title = "ALVORAZ Standard (12 Months)",
+          title = "ELVORA Standard (12 Months)",
           duration = "12 Months Validity (1 Year)",
           priceFormatted = "NPR 11,999",
           description = "Most popular annual plan for thriving restaurants and cafes across Nepal.",
@@ -150,20 +157,21 @@ fun SubscriptionPlanScreen(
         )
       }
 
-      // 4. Advanced 12 Months (NPR 19,999)
+      // 4. Advanced Subscription (12 Months - NPR 19,999)
       item {
         AlvorazPlanSelectionCard(
-          badge = "Enterprise & Multi-Branch",
-          title = "ALVORAZ Advanced (12 Months)",
+          badge = "Advanced Enterprise Suite",
+          badgeColor = ElvoraGold,
+          title = "ELVORA Advanced Subscription",
           duration = "12 Months Validity",
           priceFormatted = "NPR 19,999",
-          description = "For multi-outlet dining bars, fine restaurants and hotel resorts needing enterprise reporting.",
+          description = "Unlocks Advanced Reports & Analytics, Automated Recipe Costing, Waste Tracking, and Finance P&L.",
           features = listOf(
             "Everything in Standard 12 Months",
-            "Multi-Branch Central Management",
-            "Predictive Demand & Waste Analytics",
-            "Dedicated Account Manager",
-            "24/7 VIP Phone Support"
+            "Advanced Analytics & Profit Reports",
+            "Automated Recipe Costing & Stock Deduction",
+            "Food Waste & Expiry Loss Tracking",
+            "Multi-Period Finance & P&L Suite"
           ),
           isSelected = selectedPlan == "Advanced",
           onClick = { selectedPlan = "Advanced" }
@@ -173,7 +181,15 @@ fun SubscriptionPlanScreen(
       item {
         Spacer(modifier = Modifier.height(6.dp))
         Button(
-          onClick = { onPlanSelected(selectedPlan) },
+          onClick = {
+            if (selectedPlan == "Free Trial") {
+              onPlanSelected(selectedPlan)
+            } else if (viewModel != null) {
+              showQrCheckoutForPlan = selectedPlan
+            } else {
+              onPlanSelected(selectedPlan)
+            }
+          },
           modifier = Modifier.fillMaxWidth().height(52.dp),
           colors = ButtonDefaults.buttonColors(containerColor = ElvoraForest),
           shape = RoundedCornerShape(12.dp)
@@ -182,7 +198,7 @@ fun SubscriptionPlanScreen(
             Icon(Icons.Default.Check, contentDescription = null, tint = Color.White)
             Text(
               if (selectedPlan == "Free Trial") "Activate 15-Day Free Trial"
-              else "Select $selectedPlan & Proceed",
+              else "Pay via Machhapuchchhre QR ($selectedPlan)",
               fontWeight = FontWeight.Bold,
               color = Color.White,
               fontSize = 15.sp
@@ -191,6 +207,40 @@ fun SubscriptionPlanScreen(
         }
       }
     }
+  }
+
+  showQrCheckoutForPlan?.let { planForPay ->
+    QrPaymentVerificationDialog(
+      initialPlanName = planForPay,
+      viewModel = viewModel,
+      onDismiss = { showQrCheckoutForPlan = null },
+      onSubmittedConfirmation = { msg ->
+        showQrCheckoutForPlan = null
+        confirmationMessage = msg
+      }
+    )
+  }
+
+  confirmationMessage?.let { msg ->
+    AlertDialog(
+      onDismissRequest = { confirmationMessage = null },
+      title = { Text("Payment Verification", fontWeight = FontWeight.Bold) },
+      text = { Text(msg, fontSize = 13.sp, lineHeight = 19.sp) },
+      confirmButton = {
+        Button(
+          onClick = {
+            confirmationMessage = null
+            viewModel?.let { vm ->
+              vm.navigateTo(ElvoraScreen.Subscription)
+              vm.navigateSaas(SaasAuthScreen.MainApp)
+            }
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = ElvoraForest)
+        ) {
+          Text("View Status")
+        }
+      }
+    )
   }
 }
 

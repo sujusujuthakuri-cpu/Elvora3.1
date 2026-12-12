@@ -422,6 +422,10 @@ fun CustomerCheckoutScreen(viewModel: ElvoraViewModel) {
 fun CustomerOrderConfirmationScreen(viewModel: ElvoraViewModel) {
   val order = viewModel.lastPlacedCustomerOrder
   val restaurant = viewModel.customerRestaurant
+  val allItems by viewModel.allCustomerOrderItems.collectAsState()
+  val orderItems = remember(allItems, order?.id) {
+    if (order == null) emptyList() else allItems.filter { it.customerOrderId == order.id }
+  }
   val curr = if (restaurant?.currency?.contains("USD", ignoreCase = true) == true) "$" else "Rs."
 
   Box(
@@ -470,6 +474,17 @@ fun CustomerOrderConfirmationScreen(viewModel: ElvoraViewModel) {
                 Text("Table Number", color = ElvoraGrayText, fontSize = 13.sp)
                 Text(order.tableNumber, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = ElvoraCharcoal)
               }
+              if (orderItems.isNotEmpty()) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                Text("Ordered Food (${orderItems.sumOf { it.quantity }})", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = ElvoraCharcoal)
+                orderItems.forEach { item ->
+                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("${item.quantity}x ${item.itemName}", fontSize = 13.sp, color = ElvoraCharcoal, modifier = Modifier.weight(1f))
+                    Text("$curr ${String.format("%,.0f", item.lineTotal)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ElvoraGrayText)
+                  }
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+              }
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Payment", color = ElvoraGrayText, fontSize = 13.sp)
                 Text("${order.paymentMethod} (${order.paymentStatus})", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
@@ -490,6 +505,58 @@ fun CustomerOrderConfirmationScreen(viewModel: ElvoraViewModel) {
             Icon(Icons.Default.TrackChanges, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
             Text("Track Live Order Status", color = Color.White, fontWeight = FontWeight.Bold)
+          }
+
+          var feedbackRating by remember { mutableStateOf(5) }
+          var feedbackComment by remember { mutableStateOf("") }
+          var feedbackSubmitted by remember { mutableStateOf(false) }
+
+          Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = CustomerPageBg),
+            modifier = Modifier.fillMaxWidth()
+          ) {
+            Column(
+              modifier = Modifier.padding(14.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+              horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+              Text("Rate Your Dining Experience", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = ElvoraCharcoal)
+              if (feedbackSubmitted) {
+                Text("⭐ Thank you for your feedback!", color = ElvoraGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+              } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                  for (i in 1..5) {
+                    IconButton(onClick = { feedbackRating = i }, modifier = Modifier.size(32.dp)) {
+                      Icon(
+                        if (i <= feedbackRating) Icons.Default.Star else Icons.Default.StarBorder,
+                        contentDescription = "$i Stars",
+                        tint = ElvoraGold
+                      )
+                    }
+                  }
+                }
+                OutlinedTextField(
+                  value = feedbackComment,
+                  onValueChange = { feedbackComment = it },
+                  placeholder = { Text("How was the food and service? (optional)") },
+                  modifier = Modifier.fillMaxWidth(),
+                  shape = RoundedCornerShape(10.dp),
+                  textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp)
+                )
+                Button(
+                  onClick = {
+                    feedbackSubmitted = true
+                    viewModel.showMessage("Thank you for your rating & feedback!")
+                  },
+                  colors = ButtonDefaults.buttonColors(containerColor = ElvoraPrimary),
+                  shape = RoundedCornerShape(10.dp),
+                  modifier = Modifier.fillMaxWidth().height(40.dp)
+                ) {
+                  Text("Submit Feedback", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+              }
+            }
           }
         }
 
@@ -513,6 +580,7 @@ fun CustomerOrderTrackingScreen(viewModel: ElvoraViewModel) {
   val trackedOrder by viewModel.customerTrackedOrder.collectAsState()
   val history by viewModel.customerTrackedOrderHistory.collectAsState()
   val sessionOrders by viewModel.customerSessionOrders.collectAsState()
+  val allOrderItems by viewModel.allCustomerOrderItems.collectAsState()
   val restaurant = viewModel.customerRestaurant
   val settings = viewModel.customerQrSettings ?: DemoDataProvider.demoQrSettings()
   val curr = if (restaurant?.currency?.contains("USD", ignoreCase = true) == true) "$" else "Rs."
@@ -575,6 +643,7 @@ fun CustomerOrderTrackingScreen(viewModel: ElvoraViewModel) {
           }
         }
       } else {
+        val trackedItems = allOrderItems.filter { it.customerOrderId == order.id }
         item {
           Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = ElvoraCharcoal)) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -585,6 +654,14 @@ fun CustomerOrderTrackingScreen(viewModel: ElvoraViewModel) {
                 }
               }
               Text("Table ${order.tableNumber} • ${order.paymentMethod} • $curr ${String.format("%,.2f", order.grandTotal)}", color = Color.LightGray, fontSize = 13.sp)
+              if (trackedItems.isNotEmpty()) {
+                Text(
+                  "Food: ${trackedItems.joinToString(", ") { "${it.quantity}x ${it.itemName}" }}",
+                  color = Color(0xFFF3EFE6),
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.Medium
+                )
+              }
             }
           }
         }

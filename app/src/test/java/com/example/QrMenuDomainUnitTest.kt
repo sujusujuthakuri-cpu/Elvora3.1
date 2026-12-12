@@ -120,15 +120,15 @@ class QrMenuDomainUnitTest {
 
   @Test
   fun `table notification formatter and sound settings state manage table chimes and alerts`() {
-    val parsed = com.example.audio.ProfessionalVoiceAnnouncementFormatter.parseItemsSummary(
+    val parsed = com.example.audio.OrderNotificationFormatter.parseItemsSummary(
       "2x Chicken Burger [Size: Large], 1x Cold Coffee"
     )
     assertEquals(listOf(2 to "Chicken Burger", 1 to "Cold Coffee"), parsed)
 
-    val tablePhrase = com.example.audio.ProfessionalVoiceAnnouncementFormatter.formatTablePhrase("T-05", "Dine-in")
+    val tablePhrase = com.example.audio.OrderNotificationFormatter.formatTablePhrase("T-05", "Dine-in")
     assertEquals("Table 5", tablePhrase)
 
-    val takeawayPhrase = com.example.audio.ProfessionalVoiceAnnouncementFormatter.formatTablePhrase("TAKEAWAY", "Takeaway")
+    val takeawayPhrase = com.example.audio.OrderNotificationFormatter.formatTablePhrase("TAKEAWAY", "Takeaway")
     assertEquals("Takeaway Counter", takeawayPhrase)
 
     val defaults = com.example.audio.SoundSettingsState()

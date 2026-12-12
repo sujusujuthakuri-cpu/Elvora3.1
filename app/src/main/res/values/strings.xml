@@ -1,9 +1,12 @@
 <resources>
-    <string name="app_name">ALVORAZ</string>
+    <string name="app_name">ELVORA</string>
     <string name="customization_location_title">My Location &amp; Google Map</string>
     <string name="customization_number_title">Customization Number</string>
     <string name="use_my_location">Use My GPS Location</string>
     <string name="open_google_maps">Open in Google Maps</string>
     <string name="call_number">Call Number</string>
     <string name="location_permission_denied">Location permission denied. You can still enter your address or paste a Google Maps link.</string>
+    <string name="payment_submitted_confirmation">Your payment has been submitted successfully. We are verifying your transaction. Your subscription will activate after successful payment verification.</string>
+    <string name="payment_qr_bank_title">Machhapuchchhre Bank Official QR Payment</string>
+    <string name="payment_qr_instructions">1. Scan the Machhapuchchhre Bank QR using your mobile banking app or eSewa/Fonepay.\n2. Pay the exact subscription amount shown above.\n3. Copy the Transaction ID / Payment Reference Code from your bank receipt.\n4. Upload your JPG, JPEG, PNG, or PDF payment proof and submit for verification.</string>
 </resources>

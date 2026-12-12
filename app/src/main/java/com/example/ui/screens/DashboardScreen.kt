@@ -28,7 +28,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.location.GoogleMapsLocationHelper
+import com.example.payment.ElvoraFeature
 import com.example.ui.components.DishImage
+import com.example.ui.components.PaymentStatusBadge
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ElvoraScreen
 import com.example.ui.viewmodel.ElvoraViewModel
@@ -49,6 +51,8 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
   val menuItems by viewModel.menuItems.collectAsStateWithLifecycle()
   val recipes by viewModel.recipes.collectAsStateWithLifecycle()
   val soundSettings by viewModel.soundSettings.collectAsStateWithLifecycle()
+  val payments by viewModel.getPaymentsForActiveRestaurant().collectAsStateWithLifecycle(initialValue = emptyList())
+  val entitlements by viewModel.activeSubscriptionEntitlements.collectAsStateWithLifecycle()
 
   var showEditLayoutDialog by remember { mutableStateOf(false) }
 
@@ -74,6 +78,11 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
   val activeKots = remember(orders) { orders.count { it.status == "KOT" } }
   val readyOrders = remember(orders) { orders.count { it.status == "Ready" } }
   val completedOrders = remember(orders) { orders.count { it.status == "Completed" } }
+  val liveTableOrders = remember(orders) {
+    orders.filter { it.status == "Active" || it.status == "KOT" || it.status == "Ready" }
+      .sortedByDescending { it.timestamp }
+      .take(6)
+  }
   val activeGuests = remember(tables, activeOrders, activeKots) {
     tables.filter { it.status == "Occupied" }.sumOf { it.capacity }.coerceAtLeast(activeOrders + activeKots)
   }
@@ -272,7 +281,11 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
                   modifier = Modifier.size(18.dp)
                 )
                 Text(
-                  if (soundSettings.soundSystemEnabled) "Table Alerts Active • Chimes Enabled" else "Notification Sounds Paused",
+                  if (soundSettings.soundSystemEnabled) {
+                    "Table Alerts Active • Chimes & Notifications On"
+                  } else {
+                    "Notification Sounds Paused"
+                  },
                   color = Color.White,
                   fontSize = 12.sp,
                   fontWeight = FontWeight.SemiBold,
@@ -389,6 +402,13 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
                 fontSize = 11.sp,
                 color = ElvoraGrayText
               )
+              payments.firstOrNull()?.let { latestPay ->
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  Text("Latest Payment:", fontSize = 10.sp, color = ElvoraGrayText, fontWeight = FontWeight.SemiBold)
+                  PaymentStatusBadge(status = latestPay.status)
+                }
+              }
             }
           }
 
@@ -526,6 +546,83 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
           item {
             OrderKpiChip("Completed", completedOrders.toString(), ElvoraGreen, Icons.Default.DoneAll) {
               viewModel.navigateTo(ElvoraScreen.Orders)
+            }
+          }
+        }
+      }
+
+      if (liveTableOrders.isNotEmpty()) {
+        item {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Text("Live Table Food Orders", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = MaterialTheme.colorScheme.onBackground)
+              TextButton(onClick = { viewModel.navigateTo(ElvoraScreen.Orders) }) {
+                Text("View All", color = ElvoraPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+              }
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              items(liveTableOrders, key = { it.id }) { liveOrder ->
+                val statusAccent = when (liveOrder.status) {
+                  "Ready" -> ElvoraGreen
+                  "KOT" -> ElvoraYellow
+                  else -> ElvoraBlue
+                }
+                Card(
+                  modifier = Modifier
+                    .width(235.dp)
+                    .clickable {
+                      if (liveOrder.orderNumber.startsWith("QR-")) {
+                        viewModel.navigateTo(ElvoraScreen.QrMenuManager)
+                      } else {
+                        viewModel.navigateTo(ElvoraScreen.KDS)
+                      }
+                    },
+                  shape = RoundedCornerShape(12.dp),
+                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                  elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                  Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                      Surface(shape = RoundedCornerShape(6.dp), color = ElvoraCharcoal) {
+                        Text(
+                          liveOrder.tableName,
+                          color = Color.White,
+                          fontSize = 11.sp,
+                          fontWeight = FontWeight.Bold,
+                          modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                      }
+                      Surface(shape = RoundedCornerShape(6.dp), color = statusAccent.copy(alpha = 0.14f)) {
+                        Text(
+                          liveOrder.status,
+                          color = statusAccent,
+                          fontSize = 10.sp,
+                          fontWeight = FontWeight.Bold,
+                          modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                      }
+                    }
+                    Text(
+                      "${liveOrder.orderNumber} • ${liveOrder.customerName}",
+                      fontSize = 12.sp,
+                      fontWeight = FontWeight.Bold,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                      "Food: ${liveOrder.itemsSummary}",
+                      fontSize = 11.sp,
+                      color = ElvoraGrayText,
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                  }
+                }
+              }
             }
           }
         }
@@ -676,10 +773,22 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
             }
           }
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            QuickLinkCard(modifier = Modifier.weight(1f), title = "Recipe Deductions", icon = Icons.Default.Receipt, color = ElvoraBlue) {
+            val recipesLocked = !entitlements.isFeatureUnlocked(ElvoraFeature.RECIPE_COSTING_AUTO_DEDUCT)
+            val wasteLocked = !entitlements.isFeatureUnlocked(ElvoraFeature.WASTE_EXPIRY_TRACKING)
+            QuickLinkCard(
+              modifier = Modifier.weight(1f),
+              title = if (recipesLocked) "Recipes (ADV)" else "Recipe Deductions",
+              icon = if (recipesLocked) Icons.Default.Lock else Icons.Default.Receipt,
+              color = if (recipesLocked) ElvoraGrayText else ElvoraBlue
+            ) {
               viewModel.navigateTo(ElvoraScreen.Recipes)
             }
-            QuickLinkCard(modifier = Modifier.weight(1f), title = "Waste & Expiry", icon = Icons.Default.DeleteSweep, color = ElvoraYellow) {
+            QuickLinkCard(
+              modifier = Modifier.weight(1f),
+              title = if (wasteLocked) "Waste (ADV)" else "Waste & Expiry",
+              icon = if (wasteLocked) Icons.Default.Lock else Icons.Default.DeleteSweep,
+              color = if (wasteLocked) ElvoraGrayText else ElvoraYellow
+            ) {
               viewModel.navigateTo(ElvoraScreen.WasteTracker)
             }
           }
@@ -692,10 +801,16 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
             }
           }
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val financeLocked = !entitlements.isFeatureUnlocked(ElvoraFeature.ADVANCED_FINANCE_PNL)
             QuickLinkCard(modifier = Modifier.weight(1f), title = "Menu Management", icon = Icons.Default.RestaurantMenu, color = ElvoraPrimary) {
               viewModel.navigateTo(ElvoraScreen.Menu)
             }
-            QuickLinkCard(modifier = Modifier.weight(1f), title = "Finance & P&L", icon = Icons.Default.AttachMoney, color = ElvoraGreen) {
+            QuickLinkCard(
+              modifier = Modifier.weight(1f),
+              title = if (financeLocked) "Finance P&L (ADV)" else "Finance & P&L",
+              icon = if (financeLocked) Icons.Default.Lock else Icons.Default.AttachMoney,
+              color = if (financeLocked) ElvoraGrayText else ElvoraGreen
+            ) {
               viewModel.navigateTo(ElvoraScreen.Finance)
             }
           }
@@ -708,10 +823,16 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
             }
           }
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val reportsLocked = !entitlements.isFeatureUnlocked(ElvoraFeature.ADVANCED_ANALYTICS_REPORTS)
             QuickLinkCard(modifier = Modifier.weight(1f), title = "Customers", icon = Icons.Default.People, color = ElvoraBlue) {
               viewModel.navigateTo(ElvoraScreen.Customers)
             }
-            QuickLinkCard(modifier = Modifier.weight(1f), title = "Reports & Analytics", icon = Icons.Default.BarChart, color = ElvoraGreen) {
+            QuickLinkCard(
+              modifier = Modifier.weight(1f),
+              title = if (reportsLocked) "Reports (ADV)" else "Reports & Analytics",
+              icon = if (reportsLocked) Icons.Default.Lock else Icons.Default.BarChart,
+              color = if (reportsLocked) ElvoraGrayText else ElvoraGreen
+            ) {
               viewModel.navigateTo(ElvoraScreen.Reports)
             }
           }

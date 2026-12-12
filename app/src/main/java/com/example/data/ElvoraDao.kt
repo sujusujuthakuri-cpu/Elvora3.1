@@ -26,6 +26,8 @@ interface ElvoraDao {
   // Orders
   @Query("SELECT * FROM orders ORDER BY timestamp DESC") fun getAllOrders(): Flow<List<OrderEntity>>
   @Query("SELECT * FROM orders WHERE restaurantId = :restaurantId ORDER BY timestamp DESC") fun getOrdersForRestaurant(restaurantId: Long): Flow<List<OrderEntity>>
+  @Query("SELECT * FROM orders WHERE restaurantId = :restaurantId ORDER BY timestamp DESC LIMIT :limit OFFSET :offset")
+  suspend fun getOrdersForRestaurantPaged(restaurantId: Long, limit: Int, offset: Int): List<OrderEntity>
   @Query("SELECT * FROM orders WHERE id = :id LIMIT 1") suspend fun getOrderById(id: Long): OrderEntity?
   @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertOrder(order: OrderEntity): Long
   @Update suspend fun updateOrder(order: OrderEntity)

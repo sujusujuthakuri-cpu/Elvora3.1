@@ -1,11 +1,18 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -13,8 +20,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.audio.ActiveOrderNotification
@@ -143,7 +156,8 @@ class MainActivity : ComponentActivity() {
               BackHandler { viewModel.navigateSaas(SaasAuthScreen.RestaurantRegistration) }
               SubscriptionPlanScreen(
                 onBackClick = { viewModel.navigateSaas(SaasAuthScreen.RestaurantRegistration) },
-                onPlanSelected = { plan -> viewModel.selectSubscriptionPlan(plan) }
+                onPlanSelected = { plan -> viewModel.selectSubscriptionPlan(plan) },
+                viewModel = viewModel
               )
             }
             is SaasAuthScreen.Login -> {
@@ -163,6 +177,22 @@ class MainActivity : ComponentActivity() {
               )
             }
             is SaasAuthScreen.MainApp -> {
+              val mainContext = LocalContext.current
+              val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+              ) { }
+              LaunchedEffect(Unit) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                  val granted = ContextCompat.checkSelfPermission(
+                    mainContext,
+                    Manifest.permission.POST_NOTIFICATIONS
+                  ) == PackageManager.PERMISSION_GRANTED
+                  if (!granted) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                  }
+                }
+              }
+
               val currentScreen = viewModel.currentScreen
               BackHandler(enabled = currentScreen !is ElvoraScreen.Dashboard) {
                 viewModel.navigateBack()
@@ -189,7 +219,7 @@ class MainActivity : ComponentActivity() {
                   is ElvoraScreen.Staff -> "Staff"
                   is ElvoraScreen.Reports -> "Analytics & Reports"
                   is ElvoraScreen.KDS -> "Kitchen Display"
-                  is ElvoraScreen.SoundSettings -> "Voice & Sound Alerts"
+                  is ElvoraScreen.SoundSettings -> "Order Notification Sounds"
                   is ElvoraScreen.Settings -> "Settings"
                   is ElvoraScreen.Support -> "Support"
                   is ElvoraScreen.Profile -> "Profile"
@@ -423,6 +453,8 @@ private fun MainAppNotificationsDialogHost(
     delayedOrders = summary.delayedOrders,
     pendingShifts = summary.pendingShifts,
     newQrOrders = summary.newQrOrders,
+    newQrOrderItemSummaries = summary.newQrOrderItemSummaries,
+    activePosOrders = summary.activePosOrders,
     onDismiss = onDismiss,
     onOpenLowStock = {
       onDismiss()
@@ -439,6 +471,10 @@ private fun MainAppNotificationsDialogHost(
     onOpenQrOrders = {
       onDismiss()
       viewModel.navigateTo(ElvoraScreen.QrMenuManager)
+    },
+    onOpenOrders = {
+      onDismiss()
+      viewModel.navigateTo(ElvoraScreen.Orders)
     }
   )
 }
@@ -451,7 +487,7 @@ private fun OrderNotificationBannerOverlay(
   val activeNotification by viewModel.activeOrderNotification.collectAsStateWithLifecycle()
   LaunchedEffect(activeNotification) {
     if (activeNotification != null) {
-      kotlinx.coroutines.delay(6500L)
+      kotlinx.coroutines.delay(7500L)
       viewModel.dismissActiveNotification()
     }
   }
@@ -467,8 +503,20 @@ private fun OrderNotificationBannerOverlay(
       Card(
         shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.ElvoraCharcoal),
-        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
-        modifier = Modifier.fillMaxWidth()
+        elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("order_notification_banner")
+          .clickable {
+            viewModel.dismissActiveNotification()
+            if (viewModel.saasAuthScreen is SaasAuthScreen.MainApp) {
+              if (notif.orderNumber.startsWith("QR-")) {
+                viewModel.navigateTo(ElvoraScreen.QrMenuManager)
+              } else {
+                viewModel.navigateTo(ElvoraScreen.Orders)
+              }
+            }
+          }
       ) {
         Row(
           modifier = Modifier.padding(14.dp).fillMaxWidth(),
@@ -480,30 +528,51 @@ private fun OrderNotificationBannerOverlay(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.weight(1f)
           ) {
-            Surface(
-              shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
-              color = if (isCompletion) com.example.ui.theme.ElvoraGreen else com.example.ui.theme.ElvoraPrimary
-            ) {
+            Image(
+              painter = painterResource(id = R.drawable.ic_elvora_logo),
+              contentDescription = "ELVORA Logo",
+              contentScale = ContentScale.Crop,
+              modifier = Modifier
+                .size(42.dp)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                .testTag("order_notification_logo")
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                Surface(
+                  shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
+                  color = if (isCompletion) com.example.ui.theme.ElvoraGreen else com.example.ui.theme.ElvoraPrimary
+                ) {
+                  Text(
+                    notif.tableNumber,
+                    color = androidx.compose.ui.graphics.Color.White,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                  )
+                }
+                Text(
+                  if (isCompletion) {
+                    "Order Ready • ${notif.orderNumber}"
+                  } else {
+                    "New Order • ${notif.orderNumber}"
+                  },
+                  color = androidx.compose.ui.graphics.Color.White,
+                  fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                  fontSize = 13.sp,
+                  maxLines = 1,
+                  overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+              }
               Text(
-                notif.tableNumber,
-                color = androidx.compose.ui.graphics.Color.White,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                "Food: ${notif.summary}",
+                color = androidx.compose.ui.graphics.Color(0xFFF3EFE6),
                 fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-              )
-            }
-            Column {
-              Text(
-                if (isCompletion) "Order Completed (${notif.orderNumber})" else "New Order (${notif.orderNumber})",
-                color = androidx.compose.ui.graphics.Color.White,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                fontSize = 13.sp
-              )
-              Text(
-                notif.summary,
-                color = androidx.compose.ui.graphics.Color.LightGray,
-                fontSize = 11.sp,
-                maxLines = 1,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                maxLines = 3,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
               )
             }

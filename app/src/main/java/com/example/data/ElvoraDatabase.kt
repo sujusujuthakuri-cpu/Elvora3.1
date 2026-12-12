@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.util.PasswordHasher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -36,9 +37,10 @@ import kotlinx.coroutines.launch
     SubscriptionPlanEntity::class,
     RestaurantSubscriptionEntity::class,
     SubscriptionPaymentEntity::class,
-    SubscriptionInvoiceEntity::class
+    SubscriptionInvoiceEntity::class,
+    PaymentAuditLogEntity::class
   ],
-  version = 9,
+  version = 11,
   exportSchema = false
 )
 abstract class ElvoraDatabase : RoomDatabase() {
@@ -73,6 +75,92 @@ abstract class ElvoraDatabase : RoomDatabase() {
       }
     }
 
+    private val MIGRATION_9_10 = object : Migration(9, 10) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE subscription_payments ADD COLUMN customerName TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE subscription_payments ADD COLUMN customerEmail TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE subscription_payments ADD COLUMN paymentDateTimeMillis INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE subscription_payments ADD COLUMN proofFileName TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE subscription_payments ADD COLUMN proofMimeType TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE subscription_payments ADD COLUMN proofFileHashSha256 TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE subscription_payments ADD COLUMN receivingAccount TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE subscription_payments ADD COLUMN bankVerificationRef TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE subscription_payments ADD COLUMN bankTransactionStatus TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE subscription_payments ADD COLUMN verifiedAmountNpr REAL NOT NULL DEFAULT 0.0")
+        db.execSQL("ALTER TABLE subscription_payments ADD COLUMN fraudRiskScore INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE subscription_payments ADD COLUMN fraudFlags TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE subscription_payments ADD COLUMN webhookVerified INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE subscription_payments ADD COLUMN verificationSource TEXT NOT NULL DEFAULT 'Pending'")
+        db.execSQL("ALTER TABLE subscription_payments ADD COLUMN requestedNewScreenshot INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE subscription_payments ADD COLUMN emailConfirmationStatus TEXT NOT NULL DEFAULT ''")
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS payment_audit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            paymentId INTEGER NOT NULL,
+            restaurantId INTEGER NOT NULL,
+            transactionReference TEXT NOT NULL,
+            action TEXT NOT NULL,
+            previousStatus TEXT NOT NULL,
+            newStatus TEXT NOT NULL,
+            actorName TEXT NOT NULL,
+            details TEXT NOT NULL,
+            timestamp INTEGER NOT NULL
+          )
+          """.trimIndent()
+        )
+      }
+    }
+
+    val MIGRATION_10_11 = object : Migration(10, 11) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        val indexStatements = listOf(
+          "CREATE INDEX IF NOT EXISTS `idx_tables_rest_status` ON `tables` (`restaurantId`, `status`)",
+          "CREATE INDEX IF NOT EXISTS `idx_menu_rest_cat_avail` ON `menu_items` (`restaurantId`, `category`, `isAvailable`)",
+          "CREATE INDEX IF NOT EXISTS `idx_orders_rest_ts_status` ON `orders` (`restaurantId`, `timestamp`, `status`)",
+          "CREATE INDEX IF NOT EXISTS `idx_orders_number` ON `orders` (`orderNumber`)",
+          "CREATE INDEX IF NOT EXISTS `idx_inventory_name` ON `inventory` (`itemName`)",
+          "CREATE INDEX IF NOT EXISTS `idx_inventory_stock` ON `inventory` (`currentStock`, `minStock`)",
+          "CREATE INDEX IF NOT EXISTS `idx_recipes_menu_ing` ON `recipes` (`menuName`, `ingredientName`)",
+          "CREATE INDEX IF NOT EXISTS `idx_shifts_ts_status` ON `shift_closings` (`timestamp`, `status`)",
+          "CREATE INDEX IF NOT EXISTS `idx_waste_date` ON `waste_records` (`date`)",
+          "CREATE INDEX IF NOT EXISTS `idx_tx_type_date` ON `transactions` (`type`, `date`)",
+          "CREATE INDEX IF NOT EXISTS `idx_customers_name_phone` ON `customers` (`name`, `phone`)",
+          "CREATE INDEX IF NOT EXISTS `idx_staff_name_role` ON `staff` (`name`, `role`)",
+          "CREATE INDEX IF NOT EXISTS `idx_qr_rest_active` ON `restaurant_qr_codes` (`restaurantId`, `isActive`)",
+          "CREATE INDEX IF NOT EXISTS `idx_qr_tokens` ON `restaurant_qr_codes` (`restaurantToken`, `tableToken`)",
+          "CREATE INDEX IF NOT EXISTS `idx_qr_table_token` ON `restaurant_qr_codes` (`tableToken`)",
+          "CREATE INDEX IF NOT EXISTS `idx_sessions_rest_tbl_status` ON `dining_sessions` (`restaurantId`, `tableNumber`, `status`, `startedAt`)",
+          "CREATE INDEX IF NOT EXISTS `idx_cust_orders_rest_created` ON `customer_orders` (`restaurantId`, `createdAt`)",
+          "CREATE INDEX IF NOT EXISTS `idx_cust_orders_session` ON `customer_orders` (`sessionId`, `createdAt`)",
+          "CREATE INDEX IF NOT EXISTS `idx_cust_orders_pos_id` ON `customer_orders` (`posOrderId`)",
+          "CREATE INDEX IF NOT EXISTS `idx_cust_orders_sub_key` ON `customer_orders` (`submissionKey`)",
+          "CREATE INDEX IF NOT EXISTS `idx_cust_orders_tbl_status` ON `customer_orders` (`restaurantId`, `tableNumber`, `status`)",
+          "CREATE INDEX IF NOT EXISTS `idx_cust_items_order_menu` ON `customer_order_items` (`customerOrderId`, `menuItemId`)",
+          "CREATE INDEX IF NOT EXISTS `idx_order_cust_item` ON `order_customizations` (`customerOrderItemId`)",
+          "CREATE INDEX IF NOT EXISTS `idx_cust_hist_order_ts` ON `customer_order_status_history` (`customerOrderId`, `timestamp`)",
+          "CREATE INDEX IF NOT EXISTS `idx_qr_scans_rest_ts` ON `qr_scan_logs` (`restaurantId`, `scannedAt`)",
+          "CREATE INDEX IF NOT EXISTS `idx_qr_scans_code` ON `qr_scan_logs` (`qrCodeId`)",
+          "CREATE INDEX IF NOT EXISTS `idx_users_email` ON `tenant_users` (`email`)",
+          "CREATE INDEX IF NOT EXISTS `idx_users_phone` ON `tenant_users` (`phone`)",
+          "CREATE INDEX IF NOT EXISTS `idx_tenants_owner` ON `restaurant_tenants` (`ownerId`)",
+          "CREATE INDEX IF NOT EXISTS `idx_tenants_token` ON `restaurant_tenants` (`restaurantToken`)",
+          "CREATE INDEX IF NOT EXISTS `idx_tenants_status` ON `restaurant_tenants` (`subscriptionStatus`)",
+          "CREATE INDEX IF NOT EXISTS `idx_sub_plans_name_active` ON `subscription_plans` (`planName`, `isActive`)",
+          "CREATE INDEX IF NOT EXISTS `idx_rest_sub_rest_id` ON `restaurant_subscriptions` (`restaurantId`)",
+          "CREATE INDEX IF NOT EXISTS `idx_sub_pay_rest_sub` ON `subscription_payments` (`restaurantId`, `submittedAtMillis`)",
+          "CREATE INDEX IF NOT EXISTS `idx_sub_pay_status` ON `subscription_payments` (`status`)",
+          "CREATE INDEX IF NOT EXISTS `idx_sub_pay_tx_ref` ON `subscription_payments` (`transactionReference`)",
+          "CREATE INDEX IF NOT EXISTS `idx_sub_pay_hash` ON `subscription_payments` (`proofFileHashSha256`)",
+          "CREATE INDEX IF NOT EXISTS `idx_sub_inv_rest_issued` ON `subscription_invoices` (`restaurantId`, `issuedAtMillis`)",
+          "CREATE INDEX IF NOT EXISTS `idx_pay_audit_pay_ts` ON `payment_audit_logs` (`paymentId`, `timestamp`)",
+          "CREATE INDEX IF NOT EXISTS `idx_pay_audit_rest_ts` ON `payment_audit_logs` (`restaurantId`, `timestamp`)",
+          "CREATE INDEX IF NOT EXISTS `idx_pay_audit_tx_ref` ON `payment_audit_logs` (`transactionReference`)"
+        )
+        indexStatements.forEach { db.execSQL(it) }
+      }
+    }
+
     fun getDatabase(context: Context): ElvoraDatabase {
       return INSTANCE
         ?: synchronized(this) {
@@ -82,7 +170,8 @@ abstract class ElvoraDatabase : RoomDatabase() {
                 ElvoraDatabase::class.java,
                 "elvora_database"
               )
-              .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+              .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
+              .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
               .fallbackToDestructiveMigration()
               .addCallback(ElvoraDatabaseCallback())
               .build()
@@ -109,7 +198,7 @@ abstract class ElvoraDatabase : RoomDatabase() {
           fullName = "Bishwas Ayush",
           email = "bishwasaayush7@gmail.com",
           phone = "9841234567",
-          passwordHash = "Password123",
+          passwordHash = PasswordHasher.hashPassword("Password123"),
           isVerified = true,
           isSuperAdmin = true
         )
@@ -372,13 +461,16 @@ abstract class ElvoraDatabase : RoomDatabase() {
             isActive = true
           )
         )
+      }
+      val existingAdvanced = subDao.getPlanByName("Advanced")
+      if (existingAdvanced == null) {
         subDao.insertPlan(
           SubscriptionPlanEntity(
             planName = "Advanced",
             billingDurationMonths = 12,
             priceNpr = 19999.0,
-            description = "Advanced Multi-Branch, AI Analytics, Advanced Waste Tracking & Priority Support",
-            featuresList = "All Standard Features, Multi-Branch Management, AI Analytics & Insights, Advanced Recipe & Waste Tracking, Priority Support",
+            description = "Full Advanced Suite: Reports & P&L, Recipe Costing & Waste Analytics",
+            featuresList = "Everything in Standard, Advanced Reports & Analytics, Recipe Costing & Auto Stock Deduction, Food Waste & Expiry Analytics, Multi-Period Finance & P&L",
             isActive = true
           )
         )

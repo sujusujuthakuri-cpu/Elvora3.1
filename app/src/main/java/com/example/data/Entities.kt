@@ -1,9 +1,13 @@
 package com.example.data
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "tables")
+@Entity(
+  tableName = "tables",
+  indices = [Index(name = "idx_tables_rest_status", value = ["restaurantId", "status"])]
+)
 data class TableEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val restaurantId: Long = 1L,
@@ -15,7 +19,10 @@ data class TableEntity(
   val currentOrderId: Long? = null
 )
 
-@Entity(tableName = "menu_items")
+@Entity(
+  tableName = "menu_items",
+  indices = [Index(name = "idx_menu_rest_cat_avail", value = ["restaurantId", "category", "isAvailable"])]
+)
 data class MenuItemEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val restaurantId: Long = 1L,
@@ -36,7 +43,13 @@ data class MenuItemEntity(
   val enableIceLevel: Boolean = false
 )
 
-@Entity(tableName = "orders")
+@Entity(
+  tableName = "orders",
+  indices = [
+    Index(name = "idx_orders_rest_ts_status", value = ["restaurantId", "timestamp", "status"]),
+    Index(name = "idx_orders_number", value = ["orderNumber"])
+  ]
+)
 data class OrderEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val restaurantId: Long = 1L,
@@ -56,7 +69,13 @@ data class OrderEntity(
   val isDelayed: Boolean = false
 )
 
-@Entity(tableName = "inventory")
+@Entity(
+  tableName = "inventory",
+  indices = [
+    Index(name = "idx_inventory_name", value = ["itemName"]),
+    Index(name = "idx_inventory_stock", value = ["currentStock", "minStock"])
+  ]
+)
 data class InventoryItemEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val itemName: String,
@@ -69,7 +88,10 @@ data class InventoryItemEntity(
   val expiryDate: String = "2026-12-31" // Feature 4 expiry tracking
 )
 
-@Entity(tableName = "recipes")
+@Entity(
+  tableName = "recipes",
+  indices = [Index(name = "idx_recipes_menu_ing", value = ["menuName", "ingredientName"])]
+)
 data class RecipeItemEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val menuName: String,
@@ -78,7 +100,10 @@ data class RecipeItemEntity(
   val unit: String
 )
 
-@Entity(tableName = "shift_closings")
+@Entity(
+  tableName = "shift_closings",
+  indices = [Index(name = "idx_shifts_ts_status", value = ["timestamp", "status"])]
+)
 data class ShiftClosingEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val openingCash: Double,
@@ -93,7 +118,10 @@ data class ShiftClosingEntity(
   val timestamp: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "waste_records")
+@Entity(
+  tableName = "waste_records",
+  indices = [Index(name = "idx_waste_date", value = ["date"])]
+)
 data class WasteRecordEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val itemName: String,
@@ -105,7 +133,10 @@ data class WasteRecordEntity(
   val date: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "transactions")
+@Entity(
+  tableName = "transactions",
+  indices = [Index(name = "idx_tx_type_date", value = ["type", "date"])]
+)
 data class TransactionEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val type: String, // Income, Expense, Purchase, Sale
@@ -115,7 +146,10 @@ data class TransactionEntity(
   val date: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "customers")
+@Entity(
+  tableName = "customers",
+  indices = [Index(name = "idx_customers_name_phone", value = ["name", "phone"])]
+)
 data class CustomerEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val name: String,
@@ -126,7 +160,10 @@ data class CustomerEntity(
   val visitsCount: Int = 1
 )
 
-@Entity(tableName = "staff")
+@Entity(
+  tableName = "staff",
+  indices = [Index(name = "idx_staff_name_role", value = ["name", "role"])]
+)
 data class StaffEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val name: String,

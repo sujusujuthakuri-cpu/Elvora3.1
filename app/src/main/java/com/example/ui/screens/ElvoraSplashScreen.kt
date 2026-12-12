@@ -110,7 +110,7 @@ fun ElvoraLaunchSplashScreen(
         ) {
           Image(
             painter = painterResource(id = R.drawable.ic_elvora_logo),
-            contentDescription = "ALVORAZ Logo",
+            contentDescription = "ELVORA Logo",
             contentScale = ContentScale.Fit,
             modifier = Modifier
               .fillMaxSize()
@@ -125,7 +125,7 @@ fun ElvoraLaunchSplashScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp)
       ) {
         Text(
-          text = "ALVORAZ",
+          text = "ELVORA",
           fontSize = 36.sp,
           fontWeight = FontWeight.ExtraBold,
           letterSpacing = 6.sp,

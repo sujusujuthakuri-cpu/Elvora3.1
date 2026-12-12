@@ -1,8 +1,10 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -12,16 +14,21 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.ElvoraSoundNotificationEngine
-import com.example.audio.ProfessionalVoiceAnnouncementFormatter
+import com.example.audio.ElvoraSystemNotificationHelper
+import com.example.audio.OrderNotificationFormatter
 import com.example.audio.SoundNotificationHistoryItem
 import com.example.audio.SoundSettingsPreferences
 import com.example.audio.SoundSettingsState
 import com.example.audio.ActiveOrderNotification
 import com.example.data.*
 import com.example.location.GoogleMapsLocationHelper
+import com.example.payment.*
 import com.example.server.ElvoraLocalMenuServer
 import com.example.server.LocalNetworkInfo
 import com.example.server.QrServerUrlHelper
+import com.example.ui.theme.AlvorazThemeManager
+import com.example.ui.theme.ThemeModeOption
+import com.example.util.PasswordHasher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -35,6 +42,8 @@ data class NotificationAlertsSummary(
   val delayedOrders: List<OrderEntity> = emptyList(),
   val pendingShifts: List<ShiftClosingEntity> = emptyList(),
   val newQrOrders: List<CustomerOrderEntity> = emptyList(),
+  val newQrOrderItemSummaries: Map<Long, String> = emptyMap(),
+  val activePosOrders: List<OrderEntity> = emptyList(),
   val totalCount: Int = 0
 )
 
@@ -88,6 +97,7 @@ sealed class ElvoraScreen {
 @OptIn(ExperimentalCoroutinesApi::class)
 class ElvoraViewModel(application: Application) : AndroidViewModel(application) {
   private val soundPrefs = SoundSettingsPreferences(application)
+  private val uiPrefs = application.getSharedPreferences("elvora_ui_prefs", Context.MODE_PRIVATE)
   private val soundEngine = ElvoraSoundNotificationEngine(application)
   private val viewModelStartTime = System.currentTimeMillis()
 
@@ -118,7 +128,8 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   val customServerBaseUrl: StateFlow<String> = _customServerBaseUrl.asStateFlow()
 
   private val db = ElvoraDatabase.getDatabase(application)
-  private val repository = ElvoraRepository(db.elvoraDao(), db.saasDao(), db.qrDao(), db.subscriptionDao())
+  private val repository = ElvoraRepository(db.elvoraDao(), db.saasDao(), db.qrDao(), db.subscriptionDao(), db)
+  private val bankVerifier = MachhapuchchhreBankVerifier()
   private val localMenuServer = ElvoraLocalMenuServer(application, repository) { info, port ->
     _localNetworkInfo.value = info
     _localServerPort.value = port
@@ -171,13 +182,42 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   private var posWatcherInitialized = false
   private val knownPosOrderStatuses = mutableMapOf<Long, String>()
 
-  // Pending Onboarding State (initialized before init and flows)
-  var pendingVerificationEmail by mutableStateOf("client@restaurant.com")
+  private fun trimTrackingCachesIfNeeded() {
+    if (announcedNewKeys.size > 500) {
+      val keep = announcedNewKeys.toList().takeLast(250)
+      announcedNewKeys.clear()
+      announcedNewKeys.addAll(keep)
+    }
+    if (announcedCompletedKeys.size > 500) {
+      val keep = announcedCompletedKeys.toList().takeLast(250)
+      announcedCompletedKeys.clear()
+      announcedCompletedKeys.addAll(keep)
+    }
+    if (knownCustomerOrderStatuses.size > 500) {
+      val drop = knownCustomerOrderStatuses.keys.take(250)
+      drop.forEach { knownCustomerOrderStatuses.remove(it) }
+    }
+    if (knownPosOrderStatuses.size > 500) {
+      val drop = knownPosOrderStatuses.keys.take(250)
+      drop.forEach { knownPosOrderStatuses.remove(it) }
+    }
+  }
+
+  // Pending Onboarding & Reset State (initialized before init and flows)
+  var pendingVerificationEmail by mutableStateOf("")
     private set
-  var pendingOtp by mutableStateOf("4829")
+  var pendingOtp by mutableStateOf("")
     private set
+  private var pendingResetTarget by mutableStateOf("")
+  private var pendingResetOtp by mutableStateOf("")
+  private var pendingResetExpiresAt by mutableStateOf(0L)
   private var pendingUserId by mutableStateOf(0L)
   private var pendingRestaurantId by mutableStateOf(0L)
+
+  // Authentication Session Gate
+  var isAuthenticated by mutableStateOf(false)
+    private set
+  private var pendingAuthRedirect: SaasAuthScreen? = null
 
   // Customer-Facing QR Menu State (initialized before init and flows)
   var customerRestaurant by mutableStateOf<RestaurantTenantEntity?>(null)
@@ -222,10 +262,30 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     private set
 
   fun navigateSaas(screen: SaasAuthScreen) {
+    if (screen is SaasAuthScreen.SuperAdmin && (!isAuthenticated || !isSuperAdmin)) {
+      pendingAuthRedirect = SaasAuthScreen.SuperAdmin
+      saasAuthScreen = SaasAuthScreen.Login
+      showMessage("Please sign in with an Administrator account to access Super Admin Console.")
+      return
+    }
+    if (screen !is SaasAuthScreen.Login) {
+      pendingAuthRedirect = null
+    }
     saasAuthScreen = screen
   }
 
   fun navigateTo(screen: ElvoraScreen) {
+    val gatedFeature = requiredFeatureForScreen(screen)
+    if (gatedFeature != null && !isFeatureUnlocked(gatedFeature)) {
+      val needed = if (gatedFeature.requiredTier == ElvoraPlanTier.ADVANCED) {
+        "Advanced"
+      } else {
+        "Standard or Free Trial"
+      }
+      showMessage("${gatedFeature.title} requires an active verified $needed subscription.")
+      currentScreen = ElvoraScreen.Subscription
+      return
+    }
     if (screen != currentScreen) {
       if (currentScreen is ElvoraScreen.Dashboard ||
         currentScreen is ElvoraScreen.Orders ||
@@ -273,19 +333,42 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   // Theme & Visibility
   var isDarkMode by mutableStateOf(false)
     private set
-  var isRevenueVisible by mutableStateOf(true)
+  var isRevenueVisible by mutableStateOf(uiPrefs.getBoolean("revenue_visible", true))
     private set
   var isPasswordSet by mutableStateOf(true)
     private set
   var showSetPasswordDialog by mutableStateOf(false)
     private set
 
+  fun setThemeMode(mode: ThemeModeOption) {
+    AlvorazThemeManager.changeThemeMode(mode)
+    isDarkMode = mode == ThemeModeOption.DARK
+    uiPrefs.edit().putString("theme_mode", mode.name).apply()
+  }
+
   fun toggleDarkMode() {
-    isDarkMode = !isDarkMode
+    val next = if (AlvorazThemeManager.themeMode == ThemeModeOption.DARK) {
+      ThemeModeOption.LIGHT
+    } else {
+      ThemeModeOption.DARK
+    }
+    setThemeMode(next)
   }
 
   fun toggleRevenueVisibility() {
     isRevenueVisible = !isRevenueVisible
+    uiPrefs.edit().putBoolean("revenue_visible", isRevenueVisible).apply()
+  }
+
+  fun getRememberedLoginEmail(): String = uiPrefs.getString("remembered_email", "") ?: ""
+
+  fun isRememberMeEnabled(): Boolean = uiPrefs.getBoolean("remember_me", false)
+
+  fun saveRememberedLoginEmail(emailOrPhone: String, remember: Boolean) {
+    uiPrefs.edit()
+      .putBoolean("remember_me", remember)
+      .putString("remembered_email", if (remember) emailOrPhone.trim() else "")
+      .apply()
   }
 
   fun openSetPasswordModal() {
@@ -297,12 +380,23 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   // Dashboard Widget Layout Toggles
-  var showLowStockBanner by mutableStateOf(true)
-  var showFinancialKpis by mutableStateOf(true)
-  var showOrderKpis by mutableStateOf(true)
-  var showOrderDishes by mutableStateOf(true)
-  var showInventoryKpis by mutableStateOf(true)
-  var showQuickModules by mutableStateOf(true)
+  var showLowStockBanner by mutableStateOf(uiPrefs.getBoolean("show_low_stock_banner", true))
+  var showFinancialKpis by mutableStateOf(uiPrefs.getBoolean("show_financial_kpis", true))
+  var showOrderKpis by mutableStateOf(uiPrefs.getBoolean("show_order_kpis", true))
+  var showOrderDishes by mutableStateOf(uiPrefs.getBoolean("show_order_dishes", true))
+  var showInventoryKpis by mutableStateOf(uiPrefs.getBoolean("show_inventory_kpis", true))
+  var showQuickModules by mutableStateOf(uiPrefs.getBoolean("show_quick_modules", true))
+
+  fun persistDashboardLayoutToggles() {
+    uiPrefs.edit()
+      .putBoolean("show_low_stock_banner", showLowStockBanner)
+      .putBoolean("show_financial_kpis", showFinancialKpis)
+      .putBoolean("show_order_kpis", showOrderKpis)
+      .putBoolean("show_order_dishes", showOrderDishes)
+      .putBoolean("show_inventory_kpis", showInventoryKpis)
+      .putBoolean("show_quick_modules", showQuickModules)
+      .apply()
+  }
 
   var preselectedMenuItemId by mutableStateOf<Long?>(null)
     private set
@@ -329,7 +423,7 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     private set
   var currentUserRole by mutableStateOf("Administrator / Owner")
     private set
-  var isSuperAdmin by mutableStateOf(true)
+  var isSuperAdmin by mutableStateOf(false)
     private set
 
   var activeRestaurantId by mutableStateOf(1L)
@@ -380,23 +474,39 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     } else {
       settings
     }
-    soundEngine.playNewOrderSound("Table 5", effectiveSettings)
+    val sampleItems = "2x Chicken MoMo, 1x Masala Chai"
+    soundEngine.playNewOrderSound(
+      tableNumber = "Table 5",
+      orderType = "Dine-in",
+      itemsSummary = sampleItems,
+      settings = effectiveSettings
+    )
+    if (notificationsEnabled) {
+      ElvoraSystemNotificationHelper.postOrderNotification(
+        context = getApplication(),
+        eventType = "New Order",
+        tableNumber = "Table 5",
+        orderNumber = "TEST-01",
+        itemsSummary = sampleItems,
+        settings = effectiveSettings
+      )
+    }
     _activeOrderNotification.value = ActiveOrderNotification(
       eventType = "New Order",
       tableNumber = "Table 5",
       orderNumber = "TEST-01",
-      summary = "2x Chicken Burger, 1x Cold Coffee"
+      summary = sampleItems
     )
     recordSoundHistory(
       SoundNotificationHistoryItem(
         eventType = "New Order",
         orderNumber = "TEST-01",
         tableNumber = "Table 5",
-        itemsSummary = "2x Chicken Burger, 1x Cold Coffee",
+        itemsSummary = sampleItems,
         status = "Notification Played"
       )
     )
-    showMessage("🔔 New Order Notification: Table 5")
+    showMessage("New Order Alert • Table 5: $sampleItems")
   }
 
   fun testOrderCompletedSound() {
@@ -407,23 +517,39 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     } else {
       settings
     }
-    soundEngine.playOrderCompletedSound("Table 5", effectiveSettings)
+    val sampleItems = "2x Chicken MoMo, 1x Masala Chai"
+    soundEngine.playOrderCompletedSound(
+      tableNumber = "Table 5",
+      orderType = "Dine-in",
+      itemsSummary = sampleItems,
+      settings = effectiveSettings
+    )
+    if (notificationsEnabled) {
+      ElvoraSystemNotificationHelper.postOrderNotification(
+        context = getApplication(),
+        eventType = "Order Completed",
+        tableNumber = "Table 5",
+        orderNumber = "TEST-02",
+        itemsSummary = sampleItems,
+        settings = effectiveSettings
+      )
+    }
     _activeOrderNotification.value = ActiveOrderNotification(
       eventType = "Order Completed",
       tableNumber = "Table 5",
       orderNumber = "TEST-02",
-      summary = "Order marked as Completed"
+      summary = sampleItems
     )
     recordSoundHistory(
       SoundNotificationHistoryItem(
         eventType = "Order Completed",
         orderNumber = "TEST-02",
         tableNumber = "Table 5",
-        itemsSummary = "Order Completed",
+        itemsSummary = sampleItems,
         status = "Notification Played"
       )
     )
-    showMessage("✅ Order Completed Notification: Table 5")
+    showMessage("Order Completed • Table 5: $sampleItems")
   }
 
   fun replaySoundHistoryItem(item: SoundNotificationHistoryItem) {
@@ -434,9 +560,19 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       completedOrderSoundEnabled = true
     )
     if (item.eventType.contains("Completed", ignoreCase = true)) {
-      soundEngine.playOrderCompletedSound(item.tableNumber, settings)
+      soundEngine.playOrderCompletedSound(
+        tableNumber = item.tableNumber,
+        orderType = "Dine-in",
+        itemsSummary = item.itemsSummary,
+        settings = settings
+      )
     } else {
-      soundEngine.playNewOrderSound(item.tableNumber, settings)
+      soundEngine.playNewOrderSound(
+        tableNumber = item.tableNumber,
+        orderType = "Dine-in",
+        itemsSummary = item.itemsSummary,
+        settings = settings
+      )
     }
     _activeOrderNotification.value = ActiveOrderNotification(
       eventType = item.eventType,
@@ -444,7 +580,7 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       orderNumber = item.orderNumber,
       summary = item.itemsSummary
     )
-    showMessage("Replaying notification for ${item.tableNumber}")
+    showMessage("Replaying alert for ${item.tableNumber}: ${item.itemsSummary}")
   }
 
   fun clearSoundHistory() {
@@ -481,11 +617,13 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
             val isFreshOrder = order.createdAt >= (viewModelStartTime - 5000L)
             if (isFreshOrder && announcedNewKeys.add("CUST_${order.id}")) {
               order.posOrderId?.let { announcedNewKeys.add("POS_$it") }
-              if (order.restaurantId == activeRestaurantId) {
+              if (order.restaurantId == activeRestaurantId || order.restaurantId == customerRestaurant?.id) {
                 var dbItems = repository.getCustomerOrderItemsOnce(order.id)
-                if (dbItems.isEmpty()) {
-                  delay(140L)
+                var retries = 0
+                while (dbItems.isEmpty() && retries < 5) {
+                  delay(80L)
                   dbItems = repository.getCustomerOrderItemsOnce(order.id)
+                  retries++
                 }
                 val itemPairs = dbItems.map { it.quantity to it.itemName }
                 dispatchNewOrderAnnouncement(
@@ -507,11 +645,14 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
             knownCustomerOrderStatuses[order.id] = order.status
             if (announcedCompletedKeys.add("CUST_${order.id}")) {
               order.posOrderId?.let { announcedCompletedKeys.add("POS_$it") }
-              if (order.restaurantId == activeRestaurantId) {
+              if (order.restaurantId == activeRestaurantId || order.restaurantId == customerRestaurant?.id) {
+                val dbItems = repository.getCustomerOrderItemsOnce(order.id)
+                val itemPairs = dbItems.map { it.quantity to it.itemName }
                 dispatchOrderCompletedAnnouncement(
                   orderNumber = order.orderNumber,
                   tableNumber = order.tableNumber,
-                  orderType = order.orderType
+                  orderType = order.orderType,
+                  items = itemPairs
                 )
               }
             }
@@ -519,6 +660,7 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
             knownCustomerOrderStatuses[order.id] = order.status
           }
         }
+        trimTrackingCachesIfNeeded()
       }
     }
 
@@ -546,7 +688,7 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
             val isFreshOrder = order.timestamp >= (viewModelStartTime - 5000L)
             if (!isQrSyncedOrder && isFreshOrder && announcedNewKeys.add("POS_${order.id}")) {
               if (order.restaurantId == activeRestaurantId) {
-                val parsed = ProfessionalVoiceAnnouncementFormatter.parseItemsSummary(order.itemsSummary)
+                val parsed = OrderNotificationFormatter.parseItemsSummary(order.itemsSummary)
                 dispatchNewOrderAnnouncement(
                   orderNumber = order.orderNumber,
                   tableNumber = order.tableName,
@@ -564,10 +706,12 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
             knownPosOrderStatuses[order.id] = order.status
             if (!isQrSyncedOrder && announcedCompletedKeys.add("POS_${order.id}")) {
               if (order.restaurantId == activeRestaurantId) {
+                val parsed = OrderNotificationFormatter.parseItemsSummary(order.itemsSummary)
                 dispatchOrderCompletedAnnouncement(
                   orderNumber = order.orderNumber,
                   tableNumber = order.tableName,
-                  orderType = order.orderType
+                  orderType = order.orderType,
+                  items = parsed
                 )
               }
             }
@@ -575,6 +719,7 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
             knownPosOrderStatuses[order.id] = order.status
           }
         }
+        trimTrackingCachesIfNeeded()
       }
     }
   }
@@ -586,7 +731,8 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     items: List<Pair<Int, String>>
   ) {
     val settings = _soundSettings.value
-    val summary = if (items.isEmpty()) "New Order" else items.joinToString(", ") { "${it.first}x ${it.second}" }
+    val displayTable = tableNumber.trim().ifBlank { orderType.ifBlank { "Counter" } }
+    val summary = OrderNotificationFormatter.formatItemsForDisplay(items)
     val isCustomerScreen = saasAuthScreen is SaasAuthScreen.CustomerMenu
     val blockedByCustomerScreen = isCustomerScreen && !settings.announceCustomerScreen
 
@@ -594,10 +740,25 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       !settings.soundSystemEnabled || !settings.newOrderSoundEnabled -> "Muted (Disabled)"
       blockedByCustomerScreen -> "Muted (Customer Screen)"
       else -> {
-        soundEngine.playNewOrderSound(tableNumber, settings)
+        soundEngine.playNewOrderSound(
+          tableNumber = displayTable,
+          orderType = orderType,
+          itemsSummary = summary,
+          settings = settings
+        )
+        if (notificationsEnabled) {
+          ElvoraSystemNotificationHelper.postOrderNotification(
+            context = getApplication(),
+            eventType = "New Order",
+            tableNumber = displayTable,
+            orderNumber = orderNumber,
+            itemsSummary = summary,
+            settings = settings
+          )
+        }
         _activeOrderNotification.value = ActiveOrderNotification(
           eventType = "New Order",
-          tableNumber = tableNumber,
+          tableNumber = displayTable,
           orderNumber = orderNumber,
           summary = summary
         )
@@ -609,7 +770,7 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       SoundNotificationHistoryItem(
         eventType = "New Order",
         orderNumber = orderNumber,
-        tableNumber = tableNumber,
+        tableNumber = displayTable,
         itemsSummary = summary,
         status = statusLabel
       )
@@ -619,9 +780,16 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   private fun dispatchOrderCompletedAnnouncement(
     orderNumber: String,
     tableNumber: String,
-    orderType: String
+    orderType: String,
+    items: List<Pair<Int, String>> = emptyList()
   ) {
     val settings = _soundSettings.value
+    val displayTable = tableNumber.trim().ifBlank { orderType.ifBlank { "Counter" } }
+    val summary = if (items.isEmpty()) {
+      "Order Completed"
+    } else {
+      OrderNotificationFormatter.formatItemsForDisplay(items)
+    }
     val isCustomerScreen = saasAuthScreen is SaasAuthScreen.CustomerMenu
     val blockedByCustomerScreen = isCustomerScreen && !settings.announceCustomerScreen
 
@@ -629,12 +797,27 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       !settings.soundSystemEnabled || !settings.completedOrderSoundEnabled -> "Muted (Disabled)"
       blockedByCustomerScreen -> "Muted (Customer Screen)"
       else -> {
-        soundEngine.playOrderCompletedSound(tableNumber, settings)
+        soundEngine.playOrderCompletedSound(
+          tableNumber = displayTable,
+          orderType = orderType,
+          itemsSummary = summary,
+          settings = settings
+        )
+        if (notificationsEnabled) {
+          ElvoraSystemNotificationHelper.postOrderNotification(
+            context = getApplication(),
+            eventType = "Order Completed",
+            tableNumber = displayTable,
+            orderNumber = orderNumber,
+            itemsSummary = summary,
+            settings = settings
+          )
+        }
         _activeOrderNotification.value = ActiveOrderNotification(
           eventType = "Order Completed",
-          tableNumber = tableNumber,
+          tableNumber = displayTable,
           orderNumber = orderNumber,
-          summary = "Order Completed"
+          summary = summary
         )
         "Played"
       }
@@ -644,8 +827,8 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       SoundNotificationHistoryItem(
         eventType = "Order Completed",
         orderNumber = orderNumber,
-        tableNumber = tableNumber,
-        itemsSummary = "Order Completed",
+        tableNumber = displayTable,
+        itemsSummary = summary,
         status = statusLabel
       )
     )
@@ -703,6 +886,51 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
 
   val allSubscriptionPayments: StateFlow<List<SubscriptionPaymentEntity>> =
     repository.allSubscriptionPayments.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val allPaymentAuditLogs: StateFlow<List<PaymentAuditLogEntity>> =
+    repository.allPaymentAuditLogs.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val activeSubscriptionEntitlements: StateFlow<SubscriptionEntitlements> =
+    snapshotFlow { activeRestaurantId }
+      .flatMapLatest { restId -> repository.getSubscriptionFlow(restId) }
+      .map { sub -> SubscriptionPlanCatalog.computeEntitlements(sub) }
+      .stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000L),
+        SubscriptionPlanCatalog.computeEntitlements(null)
+      )
+
+  var isSubmittingPayment by mutableStateOf(false)
+    private set
+
+  fun getBankConfigStatus(): BankCredentialsConfig = bankVerifier.getConfigStatus()
+
+  fun getAuditLogsForPayment(paymentId: Long): Flow<List<PaymentAuditLogEntity>> =
+    repository.getAuditLogsForPayment(paymentId)
+
+  fun requiredFeatureForScreen(screen: ElvoraScreen): ElvoraFeature? = when (screen) {
+    ElvoraScreen.Reports -> ElvoraFeature.ADVANCED_ANALYTICS_REPORTS
+    ElvoraScreen.Recipes -> ElvoraFeature.RECIPE_COSTING_AUTO_DEDUCT
+    ElvoraScreen.WasteTracker -> ElvoraFeature.WASTE_EXPIRY_TRACKING
+    ElvoraScreen.Finance -> ElvoraFeature.ADVANCED_FINANCE_PNL
+    ElvoraScreen.CreateOrder,
+    ElvoraScreen.QuickBilling,
+    ElvoraScreen.DeliveryOrder,
+    ElvoraScreen.Orders -> ElvoraFeature.POS_BILLING
+    ElvoraScreen.KDS -> ElvoraFeature.KDS
+    ElvoraScreen.QrMenuManager -> ElvoraFeature.QR_MENU_ORDERING
+    ElvoraScreen.Tables -> ElvoraFeature.TABLES
+    ElvoraScreen.Inventory,
+    ElvoraScreen.LowStock -> ElvoraFeature.INVENTORY_BASIC
+    ElvoraScreen.ShiftClosing -> ElvoraFeature.SHIFT_HANDOVER
+    ElvoraScreen.Staff -> ElvoraFeature.STAFF_ROLES
+    ElvoraScreen.Customers -> ElvoraFeature.CUSTOMERS
+    else -> null
+  }
+
+  fun isFeatureUnlocked(feature: ElvoraFeature): Boolean {
+    return activeSubscriptionEntitlements.value.isFeatureUnlocked(feature)
+  }
 
   fun getSubscriptionForActiveRestaurant(): Flow<RestaurantSubscriptionEntity?> =
     snapshotFlow { activeRestaurantId }
@@ -762,12 +990,15 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
 
   val notificationSummary: StateFlow<NotificationAlertsSummary> =
     combine(
-      inventory,
-      orders,
-      shiftClosings,
-      customerOrders,
-      snapshotFlow { notificationsEnabled }
-    ) { invList, orderList, shiftList, qrOrderList, enabled ->
+      combine(inventory, orders, shiftClosings) { invList, orderList, shiftList ->
+        Triple(invList, orderList, shiftList)
+      },
+      combine(customerOrders, allCustomerOrderItems, snapshotFlow { notificationsEnabled }) { qrOrderList, qrItems, enabled ->
+        Triple(qrOrderList, qrItems, enabled)
+      }
+    ) { left, right ->
+      val (invList, orderList, shiftList) = left
+      val (qrOrderList, qrItems, enabled) = right
       val now = System.currentTimeMillis()
       val lowStock = invList.filter { it.currentStock <= it.minStock }
       val delayed = orderList.filter {
@@ -776,12 +1007,31 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       }
       val pending = shiftList.filter { it.status == "Submitted" }
       val newQr = qrOrderList.filter { it.status == "Order Placed" }
-      val total = if (enabled) lowStock.size + delayed.size + pending.size + newQr.size else 0
+      val qrItemsGrouped = qrItems.groupBy { it.customerOrderId }
+      val qrItemSummaries = newQr.associate { qrOrd ->
+        val lines = qrItemsGrouped[qrOrd.id].orEmpty()
+        val text = if (lines.isEmpty()) {
+          "Tap to view ordered items"
+        } else {
+          lines.joinToString(", ") { "${it.quantity}x ${it.itemName}" }
+        }
+        qrOrd.id to text
+      }
+      val newQrNumbers = newQr.map { it.orderNumber }.toSet()
+      val delayedIds = delayed.map { it.id }.toSet()
+      val activePos = orderList.filter { ord ->
+        (ord.status == "Active" || ord.status == "KOT" || ord.status == "Ready") &&
+          ord.orderNumber !in newQrNumbers &&
+          ord.id !in delayedIds
+      }
+      val total = if (enabled) lowStock.size + delayed.size + pending.size + newQr.size + activePos.size else 0
       NotificationAlertsSummary(
         lowStockItems = lowStock,
         delayedOrders = delayed,
         pendingShifts = pending,
         newQrOrders = newQr,
+        newQrOrderItemSummaries = qrItemSummaries,
+        activePosOrders = activePos,
         totalCount = total
       )
     }
@@ -819,6 +1069,12 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   init {
+    val savedThemeName = uiPrefs.getString("theme_mode", ThemeModeOption.LIGHT.name)
+    val savedMode = runCatching { ThemeModeOption.valueOf(savedThemeName ?: "LIGHT") }
+      .getOrDefault(ThemeModeOption.LIGHT)
+    AlvorazThemeManager.changeThemeMode(savedMode)
+    isDarkMode = savedMode == ThemeModeOption.DARK
+
     localMenuServer.start()
     soundEngine.updateSettings(_soundSettings.value)
     startRealTimeOrderSoundWatchers()
@@ -999,10 +1255,10 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     val settings = customerQrSettings ?: qrSettings.value
     if (settings.customerNotificationsEnabled && notificationsEnabled) {
       val itemsSummary = orderedLines.joinToString(", ") { "${it.quantity}x ${it.menuItem.name}" }
-      showMessage("New QR Order ${order.orderNumber} (${order.tableNumber}): $itemsSummary")
+      showMessage("New Order ${order.orderNumber} (${order.tableNumber}): $itemsSummary")
     }
-    // Voice announcement is dispatched automatically by startRealTimeOrderSoundWatchers()
-    // only on active staff/admin screens unless customer-facing audio is explicitly enabled.
+    // Chime sound, top banner with ELVORA logo, and push notification are dispatched
+    // automatically by startRealTimeOrderSoundWatchers() upon DB commit.
   }
 
   fun trackCustomerOrder(orderId: Long) {
@@ -1102,7 +1358,11 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       val user = repository.getUserByEmailOrPhone(cleanInput)
       if (user != null) {
-        if (user.passwordHash == password) {
+        if (PasswordHasher.verifyPassword(password, user.passwordHash)) {
+          if (!PasswordHasher.isHashed(user.passwordHash)) {
+            repository.updateUser(user.copy(passwordHash = PasswordHasher.hashPassword(password)))
+          }
+          isAuthenticated = true
           currentUserId = user.id
           currentUserName = user.fullName
           currentUserEmail = user.email
@@ -1116,20 +1376,25 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
           if (userRest != null) {
             applyRestaurantToSession(userRest)
           }
-          currentScreen = ElvoraScreen.Dashboard
-          saasAuthScreen = SaasAuthScreen.MainApp
-          onResult(true, "Welcome back, ${user.fullName}!")
+          val redirect = pendingAuthRedirect
+          pendingAuthRedirect = null
+          if (redirect is SaasAuthScreen.SuperAdmin) {
+            if (user.isSuperAdmin) {
+              saasAuthScreen = SaasAuthScreen.SuperAdmin
+              onResult(true, "Welcome back, Super Admin ${user.fullName}!")
+            } else {
+              currentScreen = ElvoraScreen.Dashboard
+              saasAuthScreen = SaasAuthScreen.MainApp
+              onResult(true, "Signed in as ${user.fullName}. Super Admin privileges required for Admin Console.")
+            }
+          } else {
+            currentScreen = ElvoraScreen.Dashboard
+            saasAuthScreen = SaasAuthScreen.MainApp
+            onResult(true, "Welcome back, ${user.fullName}!")
+          }
         } else {
           onResult(false, "Incorrect password. Please try again.")
         }
-      } else if (cleanInput.equals("bishwasaayush7@gmail.com", ignoreCase = true) && password == "Password123") {
-        currentUserName = "Bishwas Ayush"
-        currentUserEmail = "bishwasaayush7@gmail.com"
-        currentUserPhone = "9841234567"
-        isSuperAdmin = true
-        currentScreen = ElvoraScreen.Dashboard
-        saasAuthScreen = SaasAuthScreen.MainApp
-        onResult(true, "Welcome back, Bishwas Ayush!")
       } else {
         onResult(false, "Account not found. Please check your credentials or register.")
       }
@@ -1145,48 +1410,55 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     onResult: (Boolean, String) -> Unit
   ) {
     viewModelScope.launch {
-      val existingEmail = repository.getUserByEmail(email.trim())
+      val cleanEmail = email.trim()
+      val cleanPhone = phone.trim()
+      val existingEmail = repository.getUserByEmail(cleanEmail)
       if (existingEmail != null) {
         onResult(false, "An account with this email already exists.")
         return@launch
       }
-      val existingPhone = repository.getUserByPhone(phone.trim())
+      val existingPhone = repository.getUserByPhone(cleanPhone)
       if (existingPhone != null) {
         onResult(false, "An account with this mobile number already exists.")
         return@launch
       }
+      val hashedPassword = PasswordHasher.hashPassword(password)
       val newUserId = repository.insertUser(
         TenantUserEntity(
           fullName = fullName.trim(),
-          email = email.trim(),
-          phone = phone.trim(),
+          email = cleanEmail,
+          phone = cleanPhone,
           country = country.trim().ifBlank { "Nepal" },
-          passwordHash = password,
+          passwordHash = hashedPassword,
           isVerified = false,
           isSuperAdmin = false
         )
       )
       pendingUserId = newUserId
-      pendingVerificationEmail = email.trim()
+      pendingVerificationEmail = cleanEmail
       pendingOtp = (1000..9999).random().toString()
       currentUserId = newUserId
       currentUserName = fullName.trim()
-      currentUserEmail = email.trim()
-      currentUserPhone = phone.trim()
+      currentUserEmail = cleanEmail
+      currentUserPhone = cleanPhone
       currentUserRole = "Restaurant Owner"
       isSuperAdmin = false
+      isAuthenticated = false
       saasAuthScreen = SaasAuthScreen.EmailVerification
-      onResult(true, "Verification OTP sent to ${email.trim()}")
+      onResult(true, "Verification OTP sent to $cleanEmail")
     }
   }
 
   fun verifyOtp(enteredOtp: String, onResult: (Boolean, String) -> Unit) {
-    if (enteredOtp.trim() == pendingOtp || enteredOtp.trim() == "4829") {
+    val cleanOtp = enteredOtp.trim()
+    if (pendingOtp.isNotBlank() && cleanOtp == pendingOtp) {
+      pendingOtp = ""
       viewModelScope.launch {
         val user = repository.getUserByEmail(pendingVerificationEmail)
         if (user != null) {
           repository.updateUser(user.copy(isVerified = true))
         }
+        isAuthenticated = true
         saasAuthScreen = SaasAuthScreen.RestaurantRegistration
         onResult(true, "Email verified successfully!")
       }
@@ -1282,42 +1554,231 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
 
   fun selectSubscriptionPlan(plan: String) {
     viewModelScope.launch {
-      activeRestaurantPlan = plan
-      val rest = repository.getRestaurantById(activeRestaurantId)
-      if (rest != null) {
-        repository.updateRestaurant(rest.copy(subscriptionPlan = plan, subscriptionStatus = "Active"))
-      }
-      val sub = repository.getSubscriptionForRestaurantOnce(activeRestaurantId)
       val now = System.currentTimeMillis()
-      val durationMonths = if (plan.contains("12M") || plan.contains("12 Month")) 12 else if (plan.contains("6") || plan == "Standard") 6 else 0
-      val durationDays = if (durationMonths > 0) durationMonths * 30L else 15L
-      val expiry = now + (durationDays * 24L * 60L * 60L * 1000L)
-      val updatedStatus = if (plan == "Free Trial") "Free Trial" else if (plan.contains("Advanced")) "Active – Advanced" else "Active – Standard"
+      val isFreeTrial = plan.equals(SubscriptionPlanCatalog.PLAN_FREE_TRIAL, ignoreCase = true)
+      val rest = repository.getRestaurantById(activeRestaurantId)
+      val sub = repository.getSubscriptionForRestaurantOnce(activeRestaurantId)
 
-      if (sub != null) {
-        repository.updateSubscription(
-          sub.copy(
-            planName = plan,
-            status = updatedStatus,
-            expiryDateMillis = expiry,
-            billingDurationMonths = durationMonths
+      if (isFreeTrial) {
+        val fifteenDays = 15L * 24L * 60L * 60L * 1000L
+        val expiry = now + fifteenDays
+        activeRestaurantPlan = SubscriptionPlanCatalog.PLAN_FREE_TRIAL
+        if (rest != null) {
+          repository.updateRestaurant(rest.copy(subscriptionPlan = SubscriptionPlanCatalog.PLAN_FREE_TRIAL, subscriptionStatus = "Active"))
+        }
+        if (sub != null) {
+          repository.updateSubscription(
+            sub.copy(
+              planName = SubscriptionPlanCatalog.PLAN_FREE_TRIAL,
+              status = "Free Trial",
+              expiryDateMillis = expiry,
+              billingDurationMonths = 0,
+              priceNpr = 0.0
+            )
           )
-        )
+        } else {
+          repository.insertSubscription(
+            RestaurantSubscriptionEntity(
+              restaurantId = activeRestaurantId,
+              planName = SubscriptionPlanCatalog.PLAN_FREE_TRIAL,
+              status = "Free Trial",
+              startDateMillis = now,
+              expiryDateMillis = expiry,
+              billingDurationMonths = 0,
+              priceNpr = 0.0
+            )
+          )
+        }
+        currentScreen = ElvoraScreen.Dashboard
+        saasAuthScreen = SaasAuthScreen.MainApp
+        showMessage("ELVORA 15-Day Free Trial activated!")
       } else {
-        repository.insertSubscription(
-          RestaurantSubscriptionEntity(
-            restaurantId = activeRestaurantId,
-            planName = plan,
-            status = updatedStatus,
-            startDateMillis = now,
-            expiryDateMillis = expiry,
-            billingDurationMonths = durationMonths
+        // Paid plans NEVER activate before payment verification
+        val alreadyVerified = sub != null &&
+          sub.planName.equals(plan, ignoreCase = true) &&
+          sub.status.startsWith("Active", ignoreCase = true) &&
+          sub.expiryDateMillis > now
+        if (alreadyVerified) {
+          activeRestaurantPlan = plan
+          currentScreen = ElvoraScreen.Dashboard
+          saasAuthScreen = SaasAuthScreen.MainApp
+          showMessage("Active verified $plan subscription resumed.")
+        } else {
+          if (sub == null) {
+            repository.insertSubscription(
+              RestaurantSubscriptionEntity(
+                restaurantId = activeRestaurantId,
+                planName = plan,
+                status = PaymentStatuses.PENDING_VERIFICATION,
+                startDateMillis = now,
+                expiryDateMillis = now,
+                billingDurationMonths = SubscriptionPlanCatalog.durationMonthsForPlan(plan),
+                priceNpr = SubscriptionPlanCatalog.expectedPriceForPlan(plan) ?: 0.0
+              )
+            )
+          }
+          currentScreen = ElvoraScreen.Subscription
+          saasAuthScreen = SaasAuthScreen.MainApp
+          showMessage("Complete Machhapuchchhre Bank QR payment to activate $plan.")
+        }
+      }
+    }
+  }
+
+  private fun notifyPaymentSuccessful(payment: SubscriptionPaymentEntity) {
+    val settings = _soundSettings.value
+    if (settings.soundSystemEnabled) {
+      soundEngine.playOrderCompletedSound(
+        tableNumber = "ELVORA Billing",
+        orderType = "Subscription",
+        itemsSummary = "${payment.planName} Activated (NPR %,.0f)".format(payment.amountNpr),
+        settings = settings
+      )
+    }
+    if (notificationsEnabled) {
+      ElvoraSystemNotificationHelper.postOrderNotification(
+        context = getApplication(),
+        eventType = "Order Completed",
+        tableNumber = "Payment Successful",
+        orderNumber = payment.transactionReference.ifBlank { "SUB-${payment.id}" },
+        itemsSummary = "${payment.planName} Activated • NPR %,.0f".format(payment.amountNpr),
+        settings = settings
+      )
+    }
+    _activeOrderNotification.value = ActiveOrderNotification(
+      eventType = "Order Completed",
+      tableNumber = "Payment Successful",
+      orderNumber = payment.transactionReference,
+      summary = "${payment.planName} Subscription Activated (NPR %,.0f)".format(payment.amountNpr)
+    )
+  }
+
+  fun submitQrSubscriptionPayment(
+    customerName: String,
+    customerEmail: String,
+    planName: String,
+    submittedAmountNpr: Double,
+    transactionRef: String,
+    paymentDateTimeMillis: Long,
+    proofUri: Uri?,
+    paymentMethod: String = "Machhapuchchhre Bank QR",
+    onComplete: (QrPaymentSubmissionOutcome) -> Unit = {}
+  ) {
+    if (isSubmittingPayment) return
+    val cleanName = customerName.trim()
+    val cleanEmail = customerEmail.trim()
+    val cleanTx = transactionRef.trim()
+
+    if (cleanName.isBlank()) {
+      showMessage("Customer Name is required.")
+      return
+    }
+    if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
+      showMessage("Registered Email Address is required.")
+      return
+    }
+    if (cleanTx.isBlank()) {
+      showMessage("Transaction ID / Payment Reference Code is required.")
+      return
+    }
+    if (proofUri == null) {
+      showMessage("Please upload a JPG, JPEG, PNG, or PDF payment screenshot/receipt.")
+      return
+    }
+
+    isSubmittingPayment = true
+    viewModelScope.launch {
+      try {
+        val expectedAmount = SubscriptionPlanCatalog.expectedPriceForPlan(planName) ?: submittedAmountNpr
+        val durationMonths = SubscriptionPlanCatalog.durationMonthsForPlan(planName)
+
+        val storedProof = withContext(Dispatchers.IO) {
+          PaymentEvidenceManager.storeAndValidateProofFromUri(
+            context = getApplication(),
+            uri = proofUri,
+            transactionRef = cleanTx,
+            submittedAmountNpr = submittedAmountNpr,
+            expectedPlanAmountNpr = expectedAmount,
+            paymentDateTimeMillis = paymentDateTimeMillis
           )
+        }
+
+        if (!storedProof.success) {
+          showMessage(storedProof.errorMessage)
+          return@launch
+        }
+
+        val outcome = repository.submitAndVerifyQrPayment(
+          restaurantId = activeRestaurantId,
+          restaurantName = activeRestaurantName.ifBlank { cleanName },
+          customerName = cleanName,
+          customerEmail = cleanEmail,
+          planName = planName,
+          submittedAmountNpr = submittedAmountNpr,
+          durationMonths = durationMonths,
+          paymentMethod = paymentMethod,
+          transactionRef = cleanTx,
+          paymentDateTimeMillis = paymentDateTimeMillis,
+          proofLocalPath = storedProof.localFilePath,
+          proofFileName = storedProof.fileName,
+          proofMimeType = storedProof.mimeType,
+          proofFileHashSha256 = storedProof.sha256Hash,
+          fraudResult = storedProof.fraudAnalysis,
+          bankVerifier = bankVerifier
+        )
+
+        if (outcome.activatedSubscription && outcome.savedPayment.restaurantId == activeRestaurantId) {
+          activeRestaurantPlan = outcome.savedPayment.planName
+          notifyPaymentSuccessful(outcome.savedPayment)
+        }
+        onComplete(outcome)
+        showMessage(
+          if (outcome.activatedSubscription) {
+            "Payment Successful! ${outcome.savedPayment.planName} activated."
+          } else {
+            "Your payment has been submitted successfully. We are verifying your transaction. Your subscription will activate after successful payment verification."
+          }
+        )
+      } finally {
+        isSubmittingPayment = false
+      }
+    }
+  }
+
+  fun resubmitPaymentProof(
+    payment: SubscriptionPaymentEntity,
+    proofUri: Uri,
+    onResult: (Boolean, String) -> Unit = { _, _ -> }
+  ) {
+    viewModelScope.launch {
+      val expectedAmount = SubscriptionPlanCatalog.expectedPriceForPlan(payment.planName) ?: payment.amountNpr
+      val storedProof = withContext(Dispatchers.IO) {
+        PaymentEvidenceManager.storeAndValidateProofFromUri(
+          context = getApplication(),
+          uri = proofUri,
+          transactionRef = payment.transactionReference,
+          submittedAmountNpr = payment.amountNpr,
+          expectedPlanAmountNpr = expectedAmount,
+          paymentDateTimeMillis = payment.paymentDateTimeMillis
         )
       }
-      currentScreen = ElvoraScreen.Dashboard
-      saasAuthScreen = SaasAuthScreen.MainApp
-      showMessage("ALVORAZ workspace activated on $plan plan!")
+      if (!storedProof.success) {
+        showMessage(storedProof.errorMessage)
+        onResult(false, storedProof.errorMessage)
+        return@launch
+      }
+      repository.resubmitProofScreenshot(
+        payment = payment,
+        proofLocalPath = storedProof.localFilePath,
+        proofFileName = storedProof.fileName,
+        proofMimeType = storedProof.mimeType,
+        proofFileHashSha256 = storedProof.sha256Hash,
+        fraudResult = storedProof.fraudAnalysis,
+        actorName = currentUserEmail.ifBlank { currentUserName }
+      )
+      val msg = "New payment proof uploaded for verification."
+      showMessage(msg)
+      onResult(true, msg)
     }
   }
 
@@ -1330,110 +1791,156 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   ) {
     viewModelScope.launch {
       val now = System.currentTimeMillis()
-      val payment = SubscriptionPaymentEntity(
+      val cleanTx = transactionRef.trim()
+      val fraud = PaymentFraudAnalyzer.analyzeEvidence(
+        fileBytes = null,
+        declaredMimeType = "",
+        transactionRef = cleanTx,
+        submittedAmountNpr = amountNpr,
+        expectedPlanAmountNpr = SubscriptionPlanCatalog.expectedPriceForPlan(planName) ?: amountNpr,
+        paymentDateTimeMillis = now
+      )
+      val outcome = repository.submitAndVerifyQrPayment(
         restaurantId = activeRestaurantId,
         restaurantName = activeRestaurantName,
+        customerName = currentUserName,
+        customerEmail = currentUserEmail,
         planName = planName,
-        amountNpr = amountNpr,
-        billingDurationMonths = durationMonths,
+        submittedAmountNpr = amountNpr,
+        durationMonths = durationMonths,
         paymentMethod = paymentMethod,
-        transactionReference = transactionRef,
-        status = "Pending",
-        submittedAtMillis = now,
-        adminNotes = "Submitted via mobile checkout ($paymentMethod)"
+        transactionRef = cleanTx,
+        paymentDateTimeMillis = now,
+        proofLocalPath = "",
+        proofFileName = "",
+        proofMimeType = "",
+        proofFileHashSha256 = "",
+        fraudResult = fraud,
+        bankVerifier = bankVerifier
       )
-      repository.insertPayment(payment)
-      showMessage("Payment of NPR %,.0f submitted for verification!".format(amountNpr))
+      if (outcome.activatedSubscription) {
+        activeRestaurantPlan = outcome.savedPayment.planName
+        notifyPaymentSuccessful(outcome.savedPayment)
+      }
+      showMessage(outcome.userMessage)
     }
   }
 
-  fun approveSubscriptionPayment(payment: SubscriptionPaymentEntity, adminNotes: String = "Verified & Approved") {
+  fun approveSubscriptionPayment(
+    payment: SubscriptionPaymentEntity,
+    adminNotes: String = "Verified & Approved by Super Admin"
+  ) {
+    if (!isAuthenticated || !isSuperAdmin) {
+      showMessage("Unauthorized: Super Admin authentication required.")
+      return
+    }
     viewModelScope.launch {
-      val now = System.currentTimeMillis()
-      val currentSub = repository.getSubscriptionForRestaurantOnce(payment.restaurantId)
-      val baseTime = if (currentSub != null && currentSub.expiryDateMillis > now) {
-        currentSub.expiryDateMillis
-      } else {
-        now
-      }
-      val durationDays = if (payment.billingDurationMonths > 0) payment.billingDurationMonths * 30L else 30L
-      val newExpiry = baseTime + (durationDays * 24L * 60L * 60L * 1000L)
-
-      repository.updatePayment(
-        payment.copy(
-          status = "Approved",
-          verifiedAtMillis = now,
-          adminNotes = adminNotes
-        )
+      val outcome = repository.adminApprovePaymentManually(
+        payment = payment,
+        adminName = currentUserName.ifBlank { "Super Admin" },
+        adminNotes = adminNotes,
+        bankVerifier = bankVerifier
       )
-
-      val targetStatus = if (payment.planName.contains("Advanced", ignoreCase = true)) "Active – Advanced" else "Active – Standard"
-      val updatedSub = (currentSub ?: RestaurantSubscriptionEntity(
-        restaurantId = payment.restaurantId,
-        planName = payment.planName,
-        status = targetStatus,
-        startDateMillis = now,
-        expiryDateMillis = newExpiry
-      )).copy(
-        planName = payment.planName,
-        status = targetStatus,
-        expiryDateMillis = newExpiry,
-        billingDurationMonths = payment.billingDurationMonths,
-        priceNpr = payment.amountNpr
-      )
-
-      if (currentSub != null) {
-        repository.updateSubscription(updatedSub)
-      } else {
-        repository.insertSubscription(updatedSub)
+      if (outcome.activatedSubscription) {
+        if (payment.restaurantId == activeRestaurantId) {
+          activeRestaurantPlan = payment.planName
+        }
+        notifyPaymentSuccessful(outcome.savedPayment)
       }
-
-      repository.insertInvoice(
-        SubscriptionInvoiceEntity(
-          invoiceNumber = "INV-ALV-${(10000..99999).random()}",
-          restaurantId = payment.restaurantId,
-          restaurantName = payment.restaurantName,
-          planName = payment.planName,
-          amountNpr = payment.amountNpr,
-          paymentMethod = payment.paymentMethod,
-          issuedAtMillis = now,
-          expiryDateMillis = newExpiry
-        )
-      )
-
-      val rest = repository.getRestaurantById(payment.restaurantId)
-      if (rest != null) {
-        repository.updateRestaurant(
-          rest.copy(
-            subscriptionPlan = payment.planName,
-            subscriptionStatus = "Active"
-          )
-        )
-      }
-
-      if (payment.restaurantId == activeRestaurantId) {
-        activeRestaurantPlan = payment.planName
-      }
-
-      showMessage("Payment of NPR %,.0f approved for ${payment.restaurantName}!".format(payment.amountNpr))
+      showMessage(outcome.userMessage)
     }
   }
 
-  fun rejectSubscriptionPayment(payment: SubscriptionPaymentEntity, reason: String = "Verification failed") {
+  fun rejectSubscriptionPayment(
+    payment: SubscriptionPaymentEntity,
+    reason: String = "Verification failed"
+  ) {
+    if (!isAuthenticated || !isSuperAdmin) {
+      showMessage("Unauthorized: Super Admin authentication required.")
+      return
+    }
     viewModelScope.launch {
-      val now = System.currentTimeMillis()
-      repository.updatePayment(
-        payment.copy(
-          status = "Rejected",
-          verifiedAtMillis = now,
-          adminNotes = reason
-        )
+      repository.adminRejectPayment(
+        payment = payment,
+        adminName = currentUserName.ifBlank { "Super Admin" },
+        reason = reason
       )
-      showMessage("Payment #${payment.id} rejected: $reason")
+      showMessage("Payment #${payment.id} marked as ${PaymentStatuses.PAYMENT_REJECTED}: $reason")
+    }
+  }
+
+  fun requestNewPaymentScreenshot(
+    payment: SubscriptionPaymentEntity,
+    note: String
+  ) {
+    if (!isAuthenticated || !isSuperAdmin) {
+      showMessage("Unauthorized: Super Admin authentication required.")
+      return
+    }
+    viewModelScope.launch {
+      repository.adminRequestNewScreenshot(
+        payment = payment,
+        adminName = currentUserName.ifBlank { "Super Admin" },
+        note = note
+      )
+      showMessage("Requested new payment screenshot for ${payment.transactionReference}.")
+    }
+  }
+
+  fun retryBankApiVerification(payment: SubscriptionPaymentEntity) {
+    if (!isAuthenticated || !isSuperAdmin) {
+      showMessage("Unauthorized: Super Admin authentication required.")
+      return
+    }
+    viewModelScope.launch {
+      val outcome = repository.verifyExistingPaymentWithBankApi(
+        payment = payment,
+        bankVerifier = bankVerifier,
+        actorName = "Admin Bank API Re-check (${currentUserName.ifBlank { "Admin" }})"
+      )
+      if (outcome.activatedSubscription) {
+        if (payment.restaurantId == activeRestaurantId) {
+          activeRestaurantPlan = outcome.savedPayment.planName
+        }
+        notifyPaymentSuccessful(outcome.savedPayment)
+      }
+      showMessage(outcome.userMessage)
+    }
+  }
+
+  fun processPaymentWebhook(
+    rawPayloadJson: String,
+    providedSignatureHex: String,
+    onResult: (Boolean, String) -> Unit = { _, _ -> }
+  ) {
+    viewModelScope.launch {
+      val (ok, msg) = repository.processSignedPaymentWebhook(
+        rawPayloadJson = rawPayloadJson,
+        providedSignatureHex = providedSignatureHex,
+        bankVerifier = bankVerifier
+      )
+      if (ok) {
+        val parsed = bankVerifier.parseWebhookPayload(rawPayloadJson)
+        val p = parsed?.transactionId?.let { repository.getActiveOrPendingPaymentByTransactionRef(it) }
+        if (p != null && PaymentStatuses.isApproved(p.status)) {
+          if (p.restaurantId == activeRestaurantId) activeRestaurantPlan = p.planName
+          notifyPaymentSuccessful(p)
+        }
+      }
+      showMessage(msg)
+      onResult(ok, msg)
     }
   }
 
   fun extendTrial(restaurantId: Long, additionalDays: Int) {
+    if (!isAuthenticated || !isSuperAdmin) {
+      showMessage("Unauthorized: Super Admin authentication required.")
+      return
+    }
+    if (additionalDays <= 0) {
+      showMessage("Trial extension days must be positive.")
+      return
+    }
     viewModelScope.launch {
       val now = System.currentTimeMillis()
       val currentSub = repository.getSubscriptionForRestaurantOnce(restaurantId)
@@ -1472,6 +1979,10 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun setRestaurantSubscriptionStatus(restaurantId: Long, newStatus: String, planName: String) {
+    if (!isAuthenticated || !isSuperAdmin) {
+      showMessage("Unauthorized: Super Admin authentication required.")
+      return
+    }
     viewModelScope.launch {
       val currentSub = repository.getSubscriptionForRestaurantOnce(restaurantId)
       if (currentSub != null) {
@@ -1495,23 +2006,72 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  fun resetPasswordByEmail(emailOrPhone: String, newPassword: String, onResult: (Boolean, String) -> Unit) {
+  fun requestPasswordResetOtp(
+    emailOrPhone: String,
+    onResult: (Boolean, String, String?) -> Unit
+  ) {
+    val cleanInput = emailOrPhone.trim()
+    if (cleanInput.isBlank()) {
+      onResult(false, "Please enter your registered email or phone number.", null)
+      return
+    }
     viewModelScope.launch {
-      val user = repository.getUserByEmailOrPhone(emailOrPhone.trim())
+      val user = repository.getUserByEmailOrPhone(cleanInput)
       if (user == null) {
-        onResult(false, "No account found for '$emailOrPhone'.")
+        onResult(false, "No account found for '$cleanInput'.", null)
       } else {
-        repository.updateUser(user.copy(passwordHash = newPassword))
+        val code = (100000..999999).random().toString()
+        pendingResetTarget = cleanInput
+        pendingResetOtp = code
+        pendingResetExpiresAt = System.currentTimeMillis() + 10L * 60L * 1000L
+        onResult(true, "6-digit verification code sent.", code)
+      }
+    }
+  }
+
+  fun resetPasswordByEmail(
+    emailOrPhone: String,
+    enteredOtp: String,
+    newPassword: String,
+    onResult: (Boolean, String) -> Unit
+  ) {
+    val cleanTarget = emailOrPhone.trim()
+    val cleanOtp = enteredOtp.trim()
+    if (pendingResetOtp.isBlank() ||
+      !cleanTarget.equals(pendingResetTarget, ignoreCase = true) ||
+      cleanOtp != pendingResetOtp ||
+      System.currentTimeMillis() > pendingResetExpiresAt
+    ) {
+      onResult(false, "Invalid or expired reset verification code.")
+      return
+    }
+    if (newPassword.length < 8) {
+      onResult(false, "Password must be at least 8 characters.")
+      return
+    }
+    viewModelScope.launch {
+      val user = repository.getUserByEmailOrPhone(cleanTarget)
+      if (user == null) {
+        onResult(false, "No account found for '$cleanTarget'.")
+      } else {
+        repository.updateUser(user.copy(passwordHash = PasswordHasher.hashPassword(newPassword)))
+        pendingResetOtp = ""
+        pendingResetTarget = ""
+        pendingResetExpiresAt = 0L
         onResult(true, "Password updated successfully! You can now sign in.")
       }
     }
   }
 
   fun updateCurrentUserPassword(newPassword: String) {
+    if (newPassword.length < 8) {
+      showMessage("Password must be at least 8 characters.")
+      return
+    }
     viewModelScope.launch {
       val user = repository.getUserByEmail(currentUserEmail)
       if (user != null) {
-        repository.updateUser(user.copy(passwordHash = newPassword))
+        repository.updateUser(user.copy(passwordHash = PasswordHasher.hashPassword(newPassword)))
       }
       isPasswordSet = true
       showSetPasswordDialog = false
@@ -1641,6 +2201,10 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun toggleRestaurantStatus(restaurant: RestaurantTenantEntity) {
+    if (!isAuthenticated || !isSuperAdmin) {
+      showMessage("Unauthorized: Super Admin authentication required.")
+      return
+    }
     viewModelScope.launch {
       val nextStatus = if (restaurant.subscriptionStatus == "Active") "Suspended" else "Active"
       repository.updateRestaurant(restaurant.copy(subscriptionStatus = nextStatus))
@@ -1649,6 +2213,10 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun logout() {
+    isAuthenticated = false
+    isSuperAdmin = false
+    pendingAuthRedirect = null
+    currentUserId = 0L
     currentScreen = ElvoraScreen.Dashboard
     saasAuthScreen = SaasAuthScreen.Landing
     showMessage("Signed out of ELVORA.")
@@ -1656,6 +2224,10 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
 
   // Quick Action & Finance Submissions
   fun addIncome(title: String, amount: Double, paymentMethod: String, notes: String) {
+    if (amount <= 0.0 || amount.isNaN() || amount.isInfinite()) {
+      showMessage("Income amount must be greater than zero.")
+      return
+    }
     viewModelScope.launch {
       val fullTitle = if (notes.isNotBlank()) "$title ($notes)" else title
       repository.insertTransaction(
@@ -1666,6 +2238,10 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun addExpense(category: String, amount: Double, paymentMethod: String, description: String) {
+    if (amount <= 0.0 || amount.isNaN() || amount.isInfinite()) {
+      showMessage("Expense amount must be greater than zero.")
+      return
+    }
     viewModelScope.launch {
       val desc = if (description.isNotBlank()) "$category: $description" else category
       repository.insertTransaction(
@@ -1676,6 +2252,10 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun addPurchase(supplier: String, itemName: String, qty: Int, unitPrice: Double, unit: String = "Pieces") {
+    if (qty <= 0 || unitPrice < 0.0 || unitPrice.isNaN()) {
+      showMessage("Purchase quantity must be positive and price cannot be negative.")
+      return
+    }
     viewModelScope.launch {
       val total = qty * unitPrice
       repository.insertTransaction(
@@ -1702,6 +2282,10 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun reorderStockItem(item: InventoryItemEntity, reorderQty: Int) {
+    if (reorderQty <= 0) {
+      showMessage("Reorder quantity must be positive.")
+      return
+    }
     viewModelScope.launch {
       val updated = item.copy(currentStock = item.currentStock + reorderQty)
       repository.updateInventory(updated)
@@ -1709,7 +2293,7 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
         TransactionEntity(
           type = "Purchase",
           title = "Reorder: ${item.itemName} ($reorderQty ${item.unit})",
-          amount = item.unitPrice * reorderQty,
+          amount = (item.unitPrice * reorderQty).coerceAtLeast(0.0),
           paymentMethod = "Cash"
         )
       )
@@ -1881,27 +2465,35 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
 
   fun createOrder(order: OrderEntity) {
     viewModelScope.launch {
-      val scopedOrder = order.copy(restaurantId = activeRestaurantId)
+      val cleanDiscount = order.discount.coerceAtLeast(0.0)
+      val cleanTax = order.tax.coerceAtLeast(0.0)
+      val cleanTotal = order.totalAmount.coerceAtLeast(0.0)
+      val scopedOrder = order.copy(
+        restaurantId = activeRestaurantId,
+        discount = cleanDiscount,
+        tax = cleanTax,
+        totalAmount = cleanTotal
+      )
       repository.insertOrder(scopedOrder)
       repository.insertTransaction(
         TransactionEntity(
           type = "Sale",
-          title = "Order #${order.orderNumber} Payment",
-          amount = order.totalAmount,
-          paymentMethod = order.paymentMethod
+          title = "Order #${scopedOrder.orderNumber} Payment",
+          amount = scopedOrder.totalAmount,
+          paymentMethod = scopedOrder.paymentMethod
         )
       )
-      if (order.orderType == "Dine-in") {
+      if (scopedOrder.orderType == "Dine-in") {
         val currentTables = repository.getTablesForRestaurant(activeRestaurantId).first()
         val linkedTable = currentTables.find {
-          order.tableName.contains(it.tableName, ignoreCase = true) ||
-            (it.tableNumber.isNotBlank() && order.tableName.contains(it.tableNumber, ignoreCase = true))
+          scopedOrder.tableName.contains(it.tableName, ignoreCase = true) ||
+            (it.tableNumber.isNotBlank() && scopedOrder.tableName.contains(it.tableNumber, ignoreCase = true))
         }
         if (linkedTable != null) {
           repository.updateTable(linkedTable.copy(status = "Occupied"))
         }
       }
-      showMessage("Order ${order.orderNumber} placed!")
+      showMessage("Order ${scopedOrder.orderNumber} placed!")
     }
   }
 
@@ -1987,11 +2579,12 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun enterDemoWorkspace() {
-    currentUserName = "Bishwas Ayush"
-    currentUserEmail = "bishwasaayush7@gmail.com"
-    currentUserPhone = "9841234567"
-    currentUserRole = "Owner / Demo Admin"
-    isSuperAdmin = true
+    isAuthenticated = true
+    currentUserName = "ELVORA Demo Manager"
+    currentUserEmail = "demo@elvora.com"
+    currentUserPhone = "9800000000"
+    currentUserRole = "Owner / Demo Workspace"
+    isSuperAdmin = false
     currentScreen = ElvoraScreen.Dashboard
     saasAuthScreen = SaasAuthScreen.MainApp
     viewModelScope.launch {

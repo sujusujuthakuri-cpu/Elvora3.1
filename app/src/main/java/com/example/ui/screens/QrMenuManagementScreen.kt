@@ -938,7 +938,7 @@ private fun QrSettingsTab(viewModel: ElvoraViewModel) {
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
               onClick = { viewModel.testNewOrderSound() },
-              modifier = Modifier.weight(1f).height(44.dp).testTag("test_new_order_voice"),
+              modifier = Modifier.weight(1f).height(44.dp).testTag("test_new_order_sound"),
               shape = RoundedCornerShape(10.dp),
               contentPadding = PaddingValues(horizontal = 8.dp)
             ) {
@@ -948,7 +948,7 @@ private fun QrSettingsTab(viewModel: ElvoraViewModel) {
             }
             OutlinedButton(
               onClick = { viewModel.testOrderCompletedSound() },
-              modifier = Modifier.weight(1f).height(44.dp).testTag("test_completed_voice"),
+              modifier = Modifier.weight(1f).height(44.dp).testTag("test_completed_sound"),
               shape = RoundedCornerShape(10.dp),
               contentPadding = PaddingValues(horizontal = 8.dp)
             ) {

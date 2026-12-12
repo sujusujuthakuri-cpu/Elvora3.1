@@ -1,6 +1,6 @@
 {
-  "name": "ALVORAZ",
-  "description": "ALVORAZ Professional Restaurant Management Platform",
+  "name": "ELVORA",
+  "description": "ELVORA Professional Restaurant Management Platform",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

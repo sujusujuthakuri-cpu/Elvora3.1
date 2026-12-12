@@ -85,6 +85,9 @@ interface QrDao {
   @Query("SELECT * FROM customer_orders WHERE restaurantId = :restaurantId ORDER BY createdAt DESC")
   fun getCustomerOrdersForRestaurant(restaurantId: Long): Flow<List<CustomerOrderEntity>>
 
+  @Query("SELECT * FROM customer_orders WHERE restaurantId = :restaurantId ORDER BY createdAt DESC LIMIT :limit OFFSET :offset")
+  suspend fun getCustomerOrdersForRestaurantPaged(restaurantId: Long, limit: Int, offset: Int): List<CustomerOrderEntity>
+
   @Query("SELECT * FROM customer_orders ORDER BY createdAt DESC")
   fun getAllCustomerOrders(): Flow<List<CustomerOrderEntity>>
 

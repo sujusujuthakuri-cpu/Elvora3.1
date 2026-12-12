@@ -119,6 +119,11 @@ object ElvoraWebMenuHtml {
     .step-pill.curr{background:var(--primary);color:#fff;}
     .toast{position:fixed;top:16px;left:50%;transform:translateX(-50%);background:#111827;color:#fff;padding:10px 16px;border-radius:999px;font-size:13px;font-weight:600;z-index:80;display:none;box-shadow:0 8px 20px rgba(0,0,0,0.2);}
     .toast.show{display:block;}
+    .connectivity-banner{margin:10px 16px 0;border-radius:12px;padding:10px 14px;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:8px;}
+    .connectivity-banner.online{background:#ECFDF5;color:#065F46;border:1px solid #A7F3D0;}
+    .connectivity-banner.offline{background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;}
+    .offline-notice{background:#FEF2F2;border:1px solid #FCA5A5;border-radius:12px;padding:10px 14px;margin:10px 16px 0;font-size:12px;color:#991B1B;font-weight:700;display:none;}
+    .offline-notice.show{display:block;}
   </style>
 </head>
 <body>
@@ -142,6 +147,17 @@ object ElvoraWebMenuHtml {
     </div>
     <div style="font-size:12px;color:#374151;margin-top:4px;" id="trackMeta">Live status updates automatically every 3 seconds.</div>
     <div class="step-row" id="trackSteps"></div>
+  </div>
+
+  <div id="connectivityBanner" class="connectivity-banner online">
+    <span id="connText">🟢 Online – Menu Updated</span>
+    <div style="display:flex;gap:6px;align-items:center;">
+      <span id="syncTime" style="font-size:10px;opacity:0.8;">Synced just now</span>
+      <button class="btn btn-outline" style="padding:3px 8px;font-size:11px;" onclick="loadMenu(true)">Refresh</button>
+    </div>
+  </div>
+  <div id="offlineNotice" class="offline-notice">
+    ⚠️ Offline Mode: You are offline. Cart saved locally. Orders will be submitted automatically when internet reconnects.
   </div>
 
   <div class="search-wrap">
@@ -235,13 +251,15 @@ object ElvoraWebMenuHtml {
 <script>
 const RT = $safeRtJson;
 const TT = $safeTtJson;
+let savedCart = [];
+try { savedCart = JSON.parse(localStorage.getItem('elvora_cart_' + RT)) || []; } catch(_){}
 let state = {
   currency: 'Rs.',
   items: [],
   categories: ['All'],
   selectedCategory: 'All',
   settings: { selfOrderingEnabled: true, onlinePaymentEnabled: true, paymentGatewayName: 'Fonepay / eSewa', taxRatePercent: 13, serviceChargePercent: 10, minimumOrderAmount: 0 },
-  cart: [],
+  cart: savedCart,
   promoCode: '',
   discountAmount: 0,
   paymentMethod: 'Pay at Table',
@@ -256,6 +274,25 @@ let state = {
   trackedOrderId: null,
   placing: false
 };
+
+function saveCart(){
+  try { localStorage.setItem('elvora_cart_' + RT, JSON.stringify(state.cart)); } catch(_){}
+}
+
+function updateConnectivityStatus(isOnline){
+  const banner = document.getElementById('connectivityBanner');
+  const txt = document.getElementById('connText');
+  const notice = document.getElementById('offlineNotice');
+  if(isOnline){
+    banner.className = 'connectivity-banner online';
+    txt.textContent = '🟢 Online – Menu Updated';
+    notice.classList.remove('show');
+  } else {
+    banner.className = 'connectivity-banner offline';
+    txt.textContent = '⚠️ Offline Mode – Showing Saved Menu';
+    notice.classList.add('show');
+  }
+}
 
 function showToast(msg){
   const t = document.getElementById('toast');
@@ -272,44 +309,98 @@ function esc(s){
   return String(s||'').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 }
 
-async function loadMenu(){
+async function loadMenu(forceRefresh = false){
+  const isOnline = navigator.onLine;
+  updateConnectivityStatus(isOnline);
+
+  if(!isOnline || forceRefresh){
+    const cached = localStorage.getItem('elvora_menu_cache_' + RT);
+    const syncT = localStorage.getItem('elvora_sync_time_' + RT);
+    if(cached){
+      try{
+        const data = JSON.parse(cached);
+        applyMenuData(data, true, syncT || 'Saved cache');
+        if(!isOnline) {
+          showToast('Offline Mode: Loaded saved menu');
+          return;
+        }
+      }catch(_){}
+    }
+    if(!isOnline){
+      document.getElementById('menuList').innerHTML = '<div style="padding:24px;text-align:center;color:#92400E;font-weight:700;">You are offline. Showing cached restaurant menu &amp; cart.</div>';
+      return;
+    }
+  }
+
   try{
     const res = await fetch('/api/menu?rt=' + encodeURIComponent(RT) + '&tt=' + encodeURIComponent(TT));
     const data = await res.json();
     if(!data.ok){
+      const cached = localStorage.getItem('elvora_menu_cache_' + RT);
+      if(cached){
+        const parsed = JSON.parse(cached);
+        applyMenuData(parsed, true, 'Cached (Server error)');
+        showToast(data.message || 'Server error. Loaded cached menu.');
+        return;
+      }
       document.getElementById('menuList').innerHTML = '<div style="padding:24px;text-align:center;color:#C8102E;font-weight:700;">'+esc(data.message||'Menu unavailable')+'</div>';
       return;
     }
-    state.currency = data.currencySymbol || 'Rs.';
-    state.items = data.items || [];
-    state.settings = data.settings || state.settings;
-    document.getElementById('restName').textContent = data.restaurantName || 'ELVORA';
-    document.getElementById('tableBadge').textContent = data.tableBadge || '$safeTbl';
-    document.getElementById('welcomeMsg').textContent = data.welcomeMessage || '';
-    const cBar = document.getElementById('contactBar');
-    let cHtml = '';
-    if(data.restaurantAddress || data.googleMapsUrl){
-      const label = esc(data.restaurantAddress || data.restaurantCity || 'View on Google Maps');
-      const url = esc(data.googleMapsUrl || ('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(data.restaurantAddress || data.restaurantName || '')));
-      cHtml += '<a class="contact-pill" href="'+url+'" target="_blank" rel="noopener">📍 '+label+' (Google Maps)</a>';
-    }
-    if(data.restaurantPhone){
-      const cleanTel = String(data.restaurantPhone).replace(/[^0-9+]/g,'');
-      cHtml += '<a class="contact-pill" href="tel:'+esc(cleanTel)+'">📞 '+esc(data.restaurantPhone)+'</a>';
-    }
-    if(cHtml){
-      cBar.innerHTML = cHtml;
-      cBar.style.display = 'flex';
-    }
-    const cats = ['All'];
-    state.items.forEach(i => { if(i.category && !cats.includes(i.category)) cats.push(i.category); });
-    state.categories = cats;
-    renderCategories();
-    renderMenu();
-    renderPaymentMethods();
+    try{
+      localStorage.setItem('elvora_menu_cache_' + RT, JSON.stringify(data));
+      const nowStr = new Date().toLocaleTimeString();
+      localStorage.setItem('elvora_sync_time_' + RT, nowStr);
+      document.getElementById('syncTime').textContent = 'Synced ' + nowStr;
+    }catch(_){}
+    applyMenuData(data, false, '');
+    updateConnectivityStatus(true);
   }catch(e){
-    document.getElementById('menuList').innerHTML = '<div style="padding:24px;text-align:center;color:#C8102E;">Connection error. Make sure both phones are on the same Wi-Fi/Hotspot.</div>';
+    const cached = localStorage.getItem('elvora_menu_cache_' + RT);
+    if(cached){
+      try{
+        const parsed = JSON.parse(cached);
+        applyMenuData(parsed, true, 'Cached (Connection error)');
+        updateConnectivityStatus(false);
+        showToast('Connection failed. Loaded cached menu.');
+        return;
+      }catch(_){}
+    }
+    updateConnectivityStatus(false);
+    document.getElementById('menuList').innerHTML = '<div style="padding:24px;text-align:center;color:#92400E;">No internet connection and no cached menu found. Connect to Wi-Fi/Hotspot and tap Refresh.</div>';
   }
+}
+
+function applyMenuData(data, isCached, cacheLabel){
+  state.currency = data.currencySymbol || 'Rs.';
+  state.items = data.items || [];
+  state.settings = data.settings || state.settings;
+  document.getElementById('restName').textContent = data.restaurantName || 'ELVORA';
+  document.getElementById('tableBadge').textContent = data.tableBadge || '$safeTbl';
+  document.getElementById('welcomeMsg').textContent = (isCached ? '⚡ [OFFLINE CACHE] ' : '') + (data.welcomeMessage || '');
+  if(isCached && cacheLabel){
+    document.getElementById('syncTime').textContent = cacheLabel;
+  }
+  const cBar = document.getElementById('contactBar');
+  let cHtml = '';
+  if(data.restaurantAddress || data.googleMapsUrl){
+    const label = esc(data.restaurantAddress || data.restaurantCity || 'View on Google Maps');
+    const url = esc(data.googleMapsUrl || ('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(data.restaurantAddress || data.restaurantName || '')));
+    cHtml += '<a class="contact-pill" href="'+url+'" target="_blank" rel="noopener">📍 '+label+' (Google Maps)</a>';
+  }
+  if(data.restaurantPhone){
+    const cleanTel = String(data.restaurantPhone).replace(/[^0-9+]/g,'');
+    cHtml += '<a class="contact-pill" href="tel:'+esc(cleanTel)+'">📞 '+esc(data.restaurantPhone)+'</a>';
+  }
+  if(cHtml){
+    cBar.innerHTML = cHtml;
+    cBar.style.display = 'flex';
+  }
+  const cats = ['All'];
+  state.items.forEach(i => { if(i.category && !cats.includes(i.category)) cats.push(i.category); });
+  state.categories = cats;
+  renderCategories();
+  renderMenu();
+  renderPaymentMethods();
 }
 
 function renderCategories(){
@@ -490,6 +581,7 @@ function confirmAddToCart(){
     iceLevel: state.selIce,
     specialInstructions: document.getElementById('cNote').value.trim()
   });
+  saveCart();
   closeCustomModal();
   updateCartBar();
   showToast('Added ' + state.customQty + 'x ' + item.name);
@@ -576,6 +668,7 @@ function renderCartModal(){
 
 function changeCartQty(id, delta){
   state.cart = state.cart.map(l => l.cartLineId===id ? {...l, quantity: l.quantity + delta} : l).filter(l => l.quantity > 0);
+  saveCart();
   updateCartBar();
   renderCartModal();
 }
@@ -607,31 +700,51 @@ function pickPayment(m){ state.paymentMethod = m; renderPaymentMethods(); }
 async function submitOrder(){
   if(state.placing || !state.cart.length) return;
   const btn = document.getElementById('placeOrderBtn');
+  const isOnline = navigator.onLine;
+
+  const payload = {
+    restaurantToken: RT,
+    tableToken: TT,
+    customerName: document.getElementById('guestName').value.trim(),
+    customerPhone: document.getElementById('guestPhone').value.trim(),
+    specialInstructions: document.getElementById('orderNote').value.trim(),
+    paymentMethod: state.paymentMethod,
+    promoCode: state.promoCode,
+    submissionKey: 'web_' + Date.now() + '_' + Math.random().toString(36).slice(2),
+    items: state.cart.map(l => ({
+      menuItemId: l.item.id,
+      quantity: l.quantity,
+      selectedSize: l.selectedSize ? l.selectedSize.name : '',
+      selectedAddons: (l.selectedAddons||[]).map(a => a.name),
+      selectedExtras: (l.selectedExtras||[]).map(e => e.name),
+      spiceLevel: l.spiceLevel || '',
+      sugarLevel: l.sugarLevel || '',
+      iceLevel: l.iceLevel || '',
+      specialInstructions: l.specialInstructions || ''
+    }))
+  };
+
+  if(!isOnline){
+    try{
+      let pending = [];
+      try { pending = JSON.parse(localStorage.getItem('elvora_pending_orders_' + RT)) || []; } catch(_){}
+      pending.push(payload);
+      localStorage.setItem('elvora_pending_orders_' + RT, JSON.stringify(pending));
+    }catch(_){}
+    showToast('⚠️ Offline: Order saved locally as draft. Waiting for internet connection.');
+    state.cart = [];
+    saveCart();
+    updateCartBar();
+    closeCartModal();
+    document.getElementById('offlineNotice').innerHTML = '⚠️ Offline Mode: Order saved as draft. Will auto-submit when internet reconnects.';
+    document.getElementById('offlineNotice').classList.add('show');
+    return;
+  }
+
   state.placing = true;
   btn.disabled = true;
   btn.textContent = 'Sending Order to Kitchen...';
   try{
-    const payload = {
-      restaurantToken: RT,
-      tableToken: TT,
-      customerName: document.getElementById('guestName').value.trim(),
-      customerPhone: document.getElementById('guestPhone').value.trim(),
-      specialInstructions: document.getElementById('orderNote').value.trim(),
-      paymentMethod: state.paymentMethod,
-      promoCode: state.promoCode,
-      submissionKey: 'web_' + Date.now() + '_' + Math.random().toString(36).slice(2),
-      items: state.cart.map(l => ({
-        menuItemId: l.item.id,
-        quantity: l.quantity,
-        selectedSize: l.selectedSize ? l.selectedSize.name : '',
-        selectedAddons: (l.selectedAddons||[]).map(a => a.name),
-        selectedExtras: (l.selectedExtras||[]).map(e => e.name),
-        spiceLevel: l.spiceLevel || '',
-        sugarLevel: l.sugarLevel || '',
-        iceLevel: l.iceLevel || '',
-        specialInstructions: l.specialInstructions || ''
-      }))
-    };
     const res = await fetch('/api/order', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -640,6 +753,7 @@ async function submitOrder(){
     const data = await res.json();
     if(data.ok){
       state.cart = [];
+      saveCart();
       state.promoCode = '';
       state.discountAmount = 0;
       state.trackedOrderId = data.orderId;
@@ -652,13 +766,58 @@ async function submitOrder(){
       showToast(data.message || 'Could not place order.');
     }
   }catch(e){
-    showToast('Failed to send order. Check Wi-Fi connection.');
+    showToast('Failed to send order. Saving as offline draft...');
+    try{
+      let pending = [];
+      try { pending = JSON.parse(localStorage.getItem('elvora_pending_orders_' + RT)) || []; } catch(_){}
+      pending.push(payload);
+      localStorage.setItem('elvora_pending_orders_' + RT, JSON.stringify(pending));
+    }catch(_){}
   }finally{
     state.placing = false;
     btn.disabled = false;
     btn.textContent = 'Place Order Now';
   }
 }
+
+async function processPendingOrders(){
+  if(!navigator.onLine) return;
+  try{
+    const raw = localStorage.getItem('elvora_pending_orders_' + RT);
+    if(!raw) return;
+    const pending = JSON.parse(raw);
+    if(!Array.isArray(pending) || !pending.length) return;
+    
+    showToast('🔄 Internet restored! Submitting offline order draft...');
+    const payload = pending[0];
+    const res = await fetch('/api/order', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if(data.ok){
+      pending.shift();
+      localStorage.setItem('elvora_pending_orders_' + RT, JSON.stringify(pending));
+      showToast('✅ Offline order #' + data.orderNumber + ' successfully submitted to kitchen!');
+      state.trackedOrderId = data.orderId;
+      updateTrackerUI(data.orderNumber, data.status || 'Order Placed', data.grandTotal);
+      document.getElementById('offlineNotice').classList.remove('show');
+    }
+  }catch(_){}
+}
+
+window.addEventListener('online', () => {
+  updateConnectivityStatus(true);
+  showToast('Internet restored! Syncing menu & orders...');
+  loadMenu(true);
+  processPendingOrders();
+});
+window.addEventListener('offline', () => {
+  updateConnectivityStatus(false);
+});
+
+setTimeout(processPendingOrders, 1500);
 
 function updateTrackerUI(orderNo, status, grandTotal){
   const card = document.getElementById('trackerCard');

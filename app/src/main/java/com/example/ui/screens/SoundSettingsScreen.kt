@@ -1,11 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -18,11 +18,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.audio.SoundNotificationHistoryItem
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ElvoraViewModel
@@ -72,7 +75,7 @@ fun SoundSettingsScreen(viewModel: ElvoraViewModel) {
       modifier = Modifier.padding(padding).fillMaxSize().padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-      // Hero Status & Enable Sound Banner
+      // Hero Status & Enable Sound Banner with ELVORA Logo
       item {
         Card(
           shape = RoundedCornerShape(16.dp),
@@ -93,30 +96,24 @@ fun SoundSettingsScreen(viewModel: ElvoraViewModel) {
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically
             ) {
-              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-                Box(
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
+                Image(
+                  painter = painterResource(id = R.drawable.ic_elvora_logo),
+                  contentDescription = "ELVORA Logo",
+                  contentScale = ContentScale.Crop,
                   modifier = Modifier
                     .size(44.dp)
-                    .clip(CircleShape)
-                    .background(if (soundSettings.soundSystemEnabled) ElvoraGreen.copy(alpha = 0.22f) else ElvoraPrimary.copy(alpha = 0.22f)),
-                  contentAlignment = Alignment.Center
-                ) {
-                  Icon(
-                    if (soundSettings.soundSystemEnabled) Icons.Default.NotificationsActive else Icons.Default.NotificationsOff,
-                    contentDescription = null,
-                    tint = if (soundSettings.soundSystemEnabled) ElvoraGreen else ElvoraPrimary,
-                    modifier = Modifier.size(22.dp)
-                  )
-                }
+                    .clip(RoundedCornerShape(12.dp))
+                )
                 Column {
                   Text(
-                    if (soundSettings.soundSystemEnabled) "Table Alerts Active" else "Notification Sounds Paused",
+                    if (soundSettings.soundSystemEnabled) "Table Chimes Active" else "Notification Sounds Paused",
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp
                   )
                   Text(
-                    "Table Chimes • Volume ${soundSettings.volumePercent}%",
+                    "Chime Sound Only • Volume ${soundSettings.volumePercent}%",
                     color = Color.LightGray,
                     fontSize = 12.sp
                   )
@@ -160,7 +157,7 @@ fun SoundSettingsScreen(viewModel: ElvoraViewModel) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
               Column(modifier = Modifier.weight(1f)) {
                 Text("New Order Table Notification", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = ElvoraPrimary)
-                Text("Plays chime & shows top alert whenever a table places an order", fontSize = 12.sp, color = ElvoraGrayText)
+                Text("Plays chime & shows ELVORA alert with table number and food items", fontSize = 12.sp, color = ElvoraGrayText)
               }
               Switch(
                 checked = soundSettings.newOrderSoundEnabled,
@@ -201,7 +198,7 @@ fun SoundSettingsScreen(viewModel: ElvoraViewModel) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
               Column(modifier = Modifier.weight(1f)) {
                 Text("Order Completed Notification", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = ElvoraGreen)
-                Text("Plays completion chime & shows top alert when table order is served", fontSize = 12.sp, color = ElvoraGrayText)
+                Text("Plays completion chime & shows alert when table order is ready", fontSize = 12.sp, color = ElvoraGrayText)
               }
               Switch(
                 checked = soundSettings.completedOrderSoundEnabled,
@@ -263,8 +260,25 @@ fun SoundSettingsScreen(viewModel: ElvoraViewModel) {
               verticalAlignment = Alignment.CenterVertically
             ) {
               Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text("Device Push Notifications with Sound", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text("Shows ELVORA logo status-bar alert with table number & food list", fontSize = 11.sp, color = ElvoraGrayText)
+              }
+              Switch(
+                checked = soundSettings.systemNotificationEnabled,
+                onCheckedChange = { viewModel.updateSoundSettings(soundSettings.copy(systemNotificationEnabled = it)) },
+                modifier = Modifier.testTag("toggle_system_notification")
+              )
+            }
+
+            HorizontalDivider()
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                 Text("Allow Customer Screen Sound Alerts", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                Text("Plays notification chime when customer submits self-order", fontSize = 11.sp, color = ElvoraGrayText)
+                Text("Plays notification chime & shows alert when customer orders food", fontSize = 11.sp, color = ElvoraGrayText)
               }
               Switch(
                 checked = soundSettings.announceCustomerScreen,
@@ -342,7 +356,11 @@ private fun SoundHistoryRowCard(
       }
 
       Text(
-        if (isCompletion) "Order ${entry.orderNumber} Completed for ${entry.tableNumber}" else "${entry.tableNumber}: ${entry.itemsSummary}",
+        if (isCompletion) {
+          "${entry.tableNumber} Completed • Food: ${entry.itemsSummary}"
+        } else {
+          "${entry.tableNumber} Ordered • Food: ${entry.itemsSummary}"
+        },
         fontSize = 13.sp,
         fontWeight = FontWeight.SemiBold
       )
@@ -357,7 +375,7 @@ private fun SoundHistoryRowCard(
           modifier = Modifier.weight(1f)
         )
         TextButton(onClick = onReplay, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-          Icon(Icons.Default.VolumeUp, contentDescription = "Replay Sound", tint = ElvoraPrimary, modifier = Modifier.size(15.dp))
+          Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Replay Sound", tint = ElvoraPrimary, modifier = Modifier.size(15.dp))
           Spacer(modifier = Modifier.width(4.dp))
           Text("Play Sound", color = ElvoraPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }

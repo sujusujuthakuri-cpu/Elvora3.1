@@ -48,13 +48,13 @@ fun KDSScreen(viewModel: ElvoraViewModel) {
           ) {
             Icon(
               if (soundSettings.soundSystemEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.Default.VolumeOff,
-              contentDescription = "Voice Sound System",
+              contentDescription = "Order Notification Sound",
               tint = if (soundSettings.soundSystemEnabled) ElvoraGreen else ElvoraPrimary,
               modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(4.dp))
             Text(
-              if (soundSettings.soundSystemEnabled) "Voice On" else "Enable Sound",
+              if (soundSettings.soundSystemEnabled) "Sound On" else "Enable Sound",
               color = if (soundSettings.soundSystemEnabled) ElvoraGreen else ElvoraPrimary,
               fontWeight = FontWeight.Bold,
               fontSize = 12.sp

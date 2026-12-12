@@ -1,14 +1,26 @@
 package com.example.audio
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
 import com.example.R
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -22,7 +34,8 @@ data class SoundSettingsState(
   val newOrderChimeStyle: String = "Sweet Himalayan Chime",
   val completedOrderChimeStyle: String = "Warm Completion Bell",
   val volumePercent: Int = 95,
-  val announceCustomerScreen: Boolean = true
+  val announceCustomerScreen: Boolean = true,
+  val systemNotificationEnabled: Boolean = true
 )
 
 data class SoundNotificationHistoryItem(
@@ -44,36 +57,20 @@ data class ActiveOrderNotification(
   val timestamp: Long = System.currentTimeMillis()
 )
 
-object ProfessionalVoiceAnnouncementFormatter {
+object OrderNotificationFormatter {
 
-  private val englishNumberWords = mapOf(
-    1 to "one", 2 to "two", 3 to "three", 4 to "four", 5 to "five",
-    6 to "six", 7 to "seven", 8 to "eight", 9 to "nine", 10 to "ten",
-    11 to "eleven", 12 to "twelve", 13 to "thirteen", 14 to "fourteen", 15 to "fifteen",
-    16 to "sixteen", 17 to "seventeen", 18 to "eighteen", 19 to "nineteen", 20 to "twenty"
-  )
-
-  private val nepaliDigits = charArrayOf('०', '१', '२', '३', '४', '५', '६', '७', '८', '९')
-
-  fun toDevanagariDigits(value: String): String {
-    return buildString {
-      for (ch in value) {
-        if (ch in '0'..'9') append(nepaliDigits[ch - '0']) else append(ch)
-      }
-    }
-  }
-
-  fun formatTablePhrase(tableNumber: String, orderType: String): String {
+  fun formatTablePhrase(tableNumber: String, orderType: String = "Dine-in"): String {
     val clean = tableNumber.trim()
     val upper = clean.uppercase()
     return when {
       upper.contains("TAKEAWAY") || orderType.equals("Takeaway", ignoreCase = true) -> "Takeaway Counter"
       upper.contains("COUNTER") || orderType.equals("Counter", ignoreCase = true) -> "Self-Order Counter"
       upper.contains("DELIVERY") || orderType.equals("Delivery", ignoreCase = true) -> "Delivery Desk"
+      clean.isBlank() -> "Counter"
       else -> {
         val numberPart = Regex("(\\d+)").find(clean)?.groupValues?.get(1)
-        val spokenNum = numberPart?.toIntOrNull()?.toString() ?: clean
-        "Table $spokenNum"
+        val tableNum = numberPart?.toIntOrNull()?.toString() ?: clean
+        "Table $tableNum"
       }
     }
   }
@@ -97,6 +94,137 @@ object ProfessionalVoiceAnnouncementFormatter {
         }
       }
   }
+
+  fun formatItemsForDisplay(items: List<Pair<Int, String>>): String {
+    if (items.isEmpty()) return "Order Items"
+    return items.joinToString(", ") { "${it.first}x ${it.second}" }
+  }
+
+  fun formatNotificationTitle(
+    isCompletion: Boolean,
+    tableNumber: String,
+    orderNumber: String
+  ): String {
+    val cleanTable = tableNumber.trim().ifBlank { "Counter" }
+    return if (isCompletion) {
+      "ELVORA • Order Ready ($cleanTable • $orderNumber)"
+    } else {
+      "ELVORA • New Order ($cleanTable • $orderNumber)"
+    }
+  }
+
+  fun formatNotificationBody(
+    isCompletion: Boolean,
+    tableNumber: String,
+    itemsSummary: String
+  ): String {
+    val cleanTable = tableNumber.trim().ifBlank { "Counter" }
+    val cleanItems = itemsSummary.trim().ifBlank { "Order items ready for review" }
+    return if (isCompletion) {
+      "$cleanTable ready: $cleanItems"
+    } else {
+      "$cleanTable ordered: $cleanItems"
+    }
+  }
+}
+
+object ElvoraSystemNotificationHelper {
+  const val CHANNEL_ID = "elvora_order_alerts"
+  private const val CHANNEL_NAME = "ELVORA Order Alerts"
+
+  fun ensureChannel(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    try {
+      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+      if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+      val chimeUri = Uri.parse("android.resource://${context.packageName}/${R.raw.elvora_chime_sweet}")
+      val attrs = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+        .build()
+      val channel = NotificationChannel(
+        CHANNEL_ID,
+        CHANNEL_NAME,
+        NotificationManager.IMPORTANCE_HIGH
+      ).apply {
+        description = "Instant chime & food alerts for incoming table and QR orders"
+        enableVibration(true)
+        setSound(chimeUri, attrs)
+      }
+      manager.createNotificationChannel(channel)
+    } catch (_: Throwable) {
+    }
+  }
+
+  fun postOrderNotification(
+    context: Context,
+    eventType: String,
+    tableNumber: String,
+    orderNumber: String,
+    itemsSummary: String,
+    settings: SoundSettingsState
+  ) {
+    if (!settings.systemNotificationEnabled) return
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val granted = ContextCompat.checkSelfPermission(
+          context,
+          Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) return
+      }
+
+      ensureChannel(context)
+
+      val cleanTable = tableNumber.trim().ifBlank { "Counter" }
+      val cleanItems = itemsSummary.trim().ifBlank { "Order items ready for review" }
+      val isCompletion = eventType.contains("Completed", ignoreCase = true)
+      val title = OrderNotificationFormatter.formatNotificationTitle(isCompletion, cleanTable, orderNumber)
+      val body = OrderNotificationFormatter.formatNotificationBody(isCompletion, cleanTable, cleanItems)
+
+      val logoBitmap = try {
+        BitmapFactory.decodeResource(context.resources, R.drawable.ic_elvora_logo)
+      } catch (_: Throwable) {
+        null
+      }
+
+      val launchIntent = Intent(context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+      }
+      val pendingIntent = PendingIntent.getActivity(
+        context,
+        orderNumber.hashCode(),
+        launchIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      )
+
+      val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setStyle(
+          NotificationCompat.BigTextStyle()
+            .setBigContentTitle(title)
+            .bigText("Table: $cleanTable\nOrder: $orderNumber\nFood Ordered: $cleanItems")
+        )
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+        .setAutoCancel(true)
+        .setContentIntent(pendingIntent)
+
+      if (logoBitmap != null) {
+        builder.setLargeIcon(logoBitmap)
+      }
+
+      if (settings.soundSystemEnabled && settings.volumePercent > 0) {
+        builder.setDefaults(NotificationCompat.DEFAULT_VIBRATE)
+      }
+
+      val notificationId = (orderNumber + eventType).hashCode()
+      NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+    } catch (_: Throwable) {
+    }
+  }
 }
 
 class SoundSettingsPreferences(context: Context) {
@@ -113,7 +241,8 @@ class SoundSettingsPreferences(context: Context) {
       completedOrderChimeStyle = prefs.getString("completed_order_chime_style", "Warm Completion Bell")
         ?: "Warm Completion Bell",
       volumePercent = prefs.getInt("volume_percent", 95).coerceIn(0, 100),
-      announceCustomerScreen = prefs.getBoolean("announce_customer_screen", true)
+      announceCustomerScreen = prefs.getBoolean("announce_customer_screen", true),
+      systemNotificationEnabled = prefs.getBoolean("system_notification_enabled", true)
     )
   }
 
@@ -126,6 +255,7 @@ class SoundSettingsPreferences(context: Context) {
       .putString("completed_order_chime_style", state.completedOrderChimeStyle)
       .putInt("volume_percent", state.volumePercent.coerceIn(0, 100))
       .putBoolean("announce_customer_screen", state.announceCustomerScreen)
+      .putBoolean("system_notification_enabled", state.systemNotificationEnabled)
       .apply()
   }
 }
@@ -141,7 +271,10 @@ class ElvoraSoundNotificationEngine(context: Context) {
 
   init {
     queueExecutor.execute {
-      if (!isShutdown) ensureStreamVolumeUnmuted()
+      if (!isShutdown) {
+        ensureStreamVolumeUnmuted()
+        ElvoraSystemNotificationHelper.ensureChannel(appContext)
+      }
     }
   }
 
@@ -179,7 +312,12 @@ class ElvoraSoundNotificationEngine(context: Context) {
     }
   }
 
-  fun playNewOrderSound(tableNumber: String = "", settings: SoundSettingsState = currentSettings) {
+  fun playNewOrderSound(
+    tableNumber: String = "",
+    orderType: String = "Dine-in",
+    itemsSummary: String = "",
+    settings: SoundSettingsState = currentSettings
+  ) {
     currentSettings = settings
     if (!settings.soundSystemEnabled || !settings.newOrderSoundEnabled || settings.volumePercent <= 0) return
     queueExecutor.execute {
@@ -194,7 +332,12 @@ class ElvoraSoundNotificationEngine(context: Context) {
     }
   }
 
-  fun playOrderCompletedSound(tableNumber: String = "", settings: SoundSettingsState = currentSettings) {
+  fun playOrderCompletedSound(
+    tableNumber: String = "",
+    orderType: String = "Dine-in",
+    itemsSummary: String = "",
+    settings: SoundSettingsState = currentSettings
+  ) {
     currentSettings = settings
     if (!settings.soundSystemEnabled || !settings.completedOrderSoundEnabled || settings.volumePercent <= 0) return
     queueExecutor.execute {
@@ -238,7 +381,7 @@ class ElvoraSoundNotificationEngine(context: Context) {
       }
     }
     try {
-      latch.await(8L, TimeUnit.SECONDS)
+      latch.await(6L, TimeUnit.SECONDS)
     } catch (_: InterruptedException) {
     }
     return success
@@ -268,7 +411,7 @@ class ElvoraSoundNotificationEngine(context: Context) {
         val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
           .setAudioAttributes(
             AudioAttributes.Builder()
-              .setUsage(AudioAttributes.USAGE_MEDIA)
+              .setUsage(AudioAttributes.USAGE_NOTIFICATION)
               .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
               .build()
           )

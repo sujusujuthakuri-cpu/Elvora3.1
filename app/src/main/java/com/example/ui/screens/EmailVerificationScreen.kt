@@ -44,63 +44,68 @@ fun EmailVerificationScreen(
     },
     containerColor = MaterialTheme.colorScheme.background
   ) { padding ->
-    Column(
-      modifier = Modifier.padding(padding).fillMaxSize().padding(24.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.Center
+    Box(
+      modifier = Modifier.padding(padding).fillMaxSize(),
+      contentAlignment = Alignment.Center
     ) {
-      Box(modifier = Modifier.size(72.dp).clip(CircleShape).background(ElvoraPrimary.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
-        Icon(Icons.Default.MarkEmailRead, contentDescription = null, tint = ElvoraPrimary, modifier = Modifier.size(36.dp))
-      }
-      Spacer(modifier = Modifier.height(20.dp))
-      Text("Verify Your Email Address", fontWeight = FontWeight.Bold, fontSize = 22.sp)
-      Spacer(modifier = Modifier.height(6.dp))
-      Text(
-        "We sent a 4-digit OTP to ${viewModel.pendingVerificationEmail}.",
-        fontSize = 13.sp,
-        color = ElvoraGrayText,
-        textAlign = TextAlign.Center
-      )
-      Spacer(modifier = Modifier.height(8.dp))
-      Text(infoText, fontSize = 12.sp, color = ElvoraBlue, fontWeight = FontWeight.SemiBold)
-      Spacer(modifier = Modifier.height(20.dp))
-
-      OutlinedTextField(
-        value = otpCode,
-        onValueChange = { otpCode = it; errorText = "" },
-        label = { Text("Verification OTP") },
-        modifier = Modifier.fillMaxWidth(0.65f),
-        singleLine = true
-      )
-
-      if (errorText.isNotBlank()) {
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(errorText, color = ElvoraPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-      }
-
-      Spacer(modifier = Modifier.height(20.dp))
-
-      Button(
-        onClick = {
-          viewModel.verifyOtp(otpCode) { ok, msg ->
-            if (!ok) errorText = msg else viewModel.showMessage(msg)
-          }
-        },
-        modifier = Modifier.fillMaxWidth().height(50.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = ElvoraPrimary),
-        shape = RoundedCornerShape(12.dp)
+      Column(
+        modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
       ) {
-        Text("Verify & Continue", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
-      }
+        Box(modifier = Modifier.size(72.dp).clip(CircleShape).background(ElvoraPrimary.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+          Icon(Icons.Default.MarkEmailRead, contentDescription = null, tint = ElvoraPrimary, modifier = Modifier.size(36.dp))
+        }
+        Spacer(modifier = Modifier.height(20.dp))
+        Text("Verify Your Email Address", fontWeight = FontWeight.Bold, fontSize = 22.sp)
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+          "We sent a 4-digit OTP to ${viewModel.pendingVerificationEmail}.",
+          fontSize = 13.sp,
+          color = ElvoraGrayText,
+          textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(infoText, fontSize = 12.sp, color = ElvoraBlue, fontWeight = FontWeight.SemiBold)
+        Spacer(modifier = Modifier.height(20.dp))
 
-      Spacer(modifier = Modifier.height(10.dp))
-      TextButton(onClick = {
-        val newOtp = viewModel.resendOtp()
-        otpCode = newOtp
-        infoText = "New verification code: $newOtp"
-        errorText = ""
-      }) {
-        Text("Resend OTP", color = ElvoraPrimary, fontWeight = FontWeight.Bold)
+        OutlinedTextField(
+          value = otpCode,
+          onValueChange = { otpCode = it; errorText = "" },
+          label = { Text("Verification OTP") },
+          modifier = Modifier.fillMaxWidth(0.75f),
+          singleLine = true
+        )
+
+        if (errorText.isNotBlank()) {
+          Spacer(modifier = Modifier.height(8.dp))
+          Text(errorText, color = ElvoraPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Button(
+          onClick = {
+            viewModel.verifyOtp(otpCode) { ok, msg ->
+              if (!ok) errorText = msg else viewModel.showMessage(msg)
+            }
+          },
+          modifier = Modifier.fillMaxWidth().height(50.dp),
+          colors = ButtonDefaults.buttonColors(containerColor = ElvoraPrimary),
+          shape = RoundedCornerShape(12.dp)
+        ) {
+          Text("Verify & Continue", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        TextButton(onClick = {
+          val newOtp = viewModel.resendOtp()
+          otpCode = newOtp
+          infoText = "New verification code: $newOtp"
+          errorText = ""
+        }) {
+          Text("Resend OTP", color = ElvoraPrimary, fontWeight = FontWeight.Bold)
+        }
       }
     }
   }

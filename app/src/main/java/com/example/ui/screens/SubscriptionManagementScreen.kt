@@ -1,12 +1,11 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -15,14 +14,19 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.data.RestaurantSubscriptionEntity
 import com.example.data.SubscriptionPaymentEntity
+import com.example.payment.ElvoraFeature
+import com.example.payment.PaymentStatuses
+import com.example.payment.SubscriptionPlanCatalog
+import com.example.ui.components.PaymentEvidenceViewerDialog
+import com.example.ui.components.PaymentStatusBadge
+import com.example.ui.components.QrPaymentVerificationDialog
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ElvoraViewModel
 import java.text.SimpleDateFormat
@@ -34,18 +38,33 @@ import java.util.Locale
 fun SubscriptionManagementScreen(viewModel: ElvoraViewModel) {
   val sub by viewModel.getSubscriptionForActiveRestaurant().collectAsStateWithLifecycle(initialValue = null)
   val payments by viewModel.getPaymentsForActiveRestaurant().collectAsStateWithLifecycle(initialValue = emptyList())
+  val invoices by viewModel.getInvoicesForActiveRestaurant().collectAsStateWithLifecycle(initialValue = emptyList())
   val plans by viewModel.allPlans.collectAsStateWithLifecycle(initialValue = emptyList())
+  val entitlements by viewModel.activeSubscriptionEntitlements.collectAsStateWithLifecycle()
 
   var showUpgradeDialog by remember { mutableStateOf(false) }
   var showPaymentHistoryDialog by remember { mutableStateOf(false) }
-  var selectedPlanForUpgrade by remember { mutableStateOf<com.example.data.SubscriptionPlanEntity?>(null) }
-  var selectedPaymentMethod by remember { mutableStateOf("eSewa") }
-  var transactionRef by remember { mutableStateOf("") }
+  var selectedPlanName by remember { mutableStateOf(SubscriptionPlanCatalog.PLAN_STANDARD_12M) }
+  var confirmationDialogMessage by remember { mutableStateOf<String?>(null) }
+  var proofToView by remember { mutableStateOf<SubscriptionPaymentEntity?>(null) }
+  var paymentAwaitingResubmit by remember { mutableStateOf<SubscriptionPaymentEntity?>(null) }
+
+  val resubmitLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument()
+  ) { uri ->
+    val target = paymentAwaitingResubmit
+    if (uri != null && target != null) {
+      viewModel.resubmitPaymentProof(target, uri)
+    }
+    paymentAwaitingResubmit = null
+  }
 
   val dateFormat = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
+  val dateTimeFormat = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()) }
   val now = System.currentTimeMillis()
   val expiryMillis = sub?.expiryDateMillis ?: (now + 15L * 24L * 60L * 60L * 1000L)
   val remainingDays = ((expiryMillis - now) / (1000L * 60L * 60L * 24L)).coerceAtLeast(0L)
+  val latestPayment = payments.firstOrNull()
 
   Scaffold(
     topBar = {
@@ -87,10 +106,10 @@ fun SubscriptionManagementScreen(viewModel: ElvoraViewModel) {
               }
               Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = if (remainingDays > 3) ElvoraGreen else Color(0xFFEF4444)
+                color = if (entitlements.isSubscriptionActive && remainingDays > 3) ElvoraGreen else Color(0xFFEF4444)
               ) {
                 Text(
-                  sub?.status ?: "Active Trial",
+                  entitlements.statusLabel,
                   color = Color.White,
                   fontSize = 11.sp,
                   fontWeight = FontWeight.Bold,
@@ -124,24 +143,28 @@ fun SubscriptionManagementScreen(viewModel: ElvoraViewModel) {
               ) {
                 Icon(Icons.Default.Timer, contentDescription = null, tint = ElvoraGold, modifier = Modifier.size(20.dp))
                 Text(
-                  "Remaining Time: $remainingDays Days Left in Current Cycle",
+                  if (entitlements.isSubscriptionActive) "Remaining Time: $remainingDays Days Left in Current Cycle"
+                  else entitlements.lockReason ?: "Subscription requires verified payment activation.",
                   color = Color.White,
                   fontWeight = FontWeight.Bold,
-                  fontSize = 13.sp
+                  fontSize = 12.sp
                 )
               }
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
               Button(
-                onClick = { showUpgradeDialog = true },
-                modifier = Modifier.weight(1f).height(46.dp),
+                onClick = {
+                  selectedPlanName = SubscriptionPlanCatalog.PLAN_STANDARD_12M
+                  showUpgradeDialog = true
+                },
+                modifier = Modifier.weight(1f).height(46.dp).testTag("open_qr_upgrade_button"),
                 colors = ButtonDefaults.buttonColors(containerColor = ElvoraGold),
                 shape = RoundedCornerShape(10.dp)
               ) {
-                Icon(Icons.Default.Upgrade, contentDescription = null, tint = Color.White)
+                Icon(Icons.Default.QrCode2, contentDescription = null, tint = Color.White)
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Upgrade / Renew", fontWeight = FontWeight.Bold, color = Color.White)
+                Text("Pay via Bank QR", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.sp)
               }
               OutlinedButton(
                 onClick = { showPaymentHistoryDialog = true },
@@ -151,16 +174,144 @@ fun SubscriptionManagementScreen(viewModel: ElvoraViewModel) {
               ) {
                 Icon(Icons.Default.Receipt, contentDescription = null, tint = Color.White)
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Invoices", fontWeight = FontWeight.Bold, color = Color.White)
+                Text("Invoices (${invoices.size})", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.sp)
               }
             }
           }
         }
       }
 
-      // 2. Available Subscription Plans (Standard & Advanced)
+      // 2. Plan Entitlements & Feature Lock Status
       item {
-        Text("Available ALVORAZ SaaS Plans", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = ElvoraForest)
+        Card(
+          shape = RoundedCornerShape(14.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        ) {
+          Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+              Text("Active Feature Entitlements", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = ElvoraForest)
+              Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (entitlements.isAdvancedUnlocked) ElvoraGold.copy(alpha = 0.2f) else ElvoraForest.copy(alpha = 0.12f)
+              ) {
+                Text(
+                  when {
+                    !entitlements.isSubscriptionActive -> "Locked"
+                    entitlements.isAdvancedUnlocked -> "Advanced Unlocked"
+                    entitlements.isTrial -> "15-Day Free Trial"
+                    else -> "Standard Only"
+                  },
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = if (entitlements.isAdvancedUnlocked) Color(0xFF9A6700) else ElvoraForest,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+              }
+            }
+            ElvoraFeature.entries.forEach { feature ->
+              val unlocked = entitlements.isFeatureUnlocked(feature)
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                  Icon(
+                    if (unlocked) Icons.Default.CheckCircle else Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = if (unlocked) ElvoraGreen else ElvoraGrayText,
+                    modifier = Modifier.size(16.dp)
+                  )
+                  Text(feature.title, fontSize = 12.sp, color = if (unlocked) ElvoraCharcoal else ElvoraGrayText)
+                }
+                Text(
+                  if (unlocked) "Unlocked" else if (feature.requiredTier.name == "ADVANCED") "Advanced Plan" else "Locked",
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  color = if (unlocked) ElvoraGreen else ElvoraTerracotta
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // 3. Payment Verification Status Tracker (All 6 Statuses)
+      if (payments.isNotEmpty()) {
+        item {
+          Text("Payment Verification Status & Submissions", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ElvoraForest)
+        }
+        items(payments, key = { it.id }) { p ->
+          Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            modifier = Modifier.fillMaxWidth().testTag("customer_payment_card_${p.id}")
+          ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text("${p.planName} • NPR %,.0f".format(p.amountNpr), fontWeight = FontWeight.Bold, fontSize = 14.sp, color = ElvoraCharcoal)
+                  Text("TX ID: ${p.transactionReference}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ElvoraForest)
+                }
+                PaymentStatusBadge(status = p.status)
+              }
+              Text("Submitted: ${dateTimeFormat.format(Date(p.submittedAtMillis))}", fontSize = 11.sp, color = ElvoraGrayText)
+              if (p.adminNotes.isNotBlank()) {
+                Text(p.adminNotes, fontSize = 11.sp, color = ElvoraCharcoal)
+              }
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (p.proofImageUrl.isNotBlank()) {
+                  OutlinedButton(
+                    onClick = { proofToView = p },
+                    modifier = Modifier.height(36.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                  ) {
+                    Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("View Proof", fontSize = 11.sp)
+                  }
+                }
+                if (p.requestedNewScreenshot || p.status == PaymentStatuses.PAYMENT_REJECTED) {
+                  Button(
+                    onClick = {
+                      paymentAwaitingResubmit = p
+                      resubmitLauncher.launch(arrayOf("image/jpeg", "image/png", "application/pdf"))
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ElvoraGold),
+                    modifier = Modifier.height(36.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                  ) {
+                    Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.White)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Upload New Screenshot", fontSize = 11.sp, color = Color.White)
+                  }
+                }
+              }
+            }
+          }
+        }
+      } else if (latestPayment == null) {
+        item {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = ElvoraForest.copy(alpha = 0.06f),
+            modifier = Modifier.fillMaxWidth()
+          ) {
+            Text(
+              "Ready to upgrade? Select Standard or Advanced below to pay via Machhapuchchhre Bank QR and submit your transaction reference for verification.",
+              fontSize = 12.sp,
+              color = ElvoraCharcoal,
+              modifier = Modifier.padding(14.dp)
+            )
+          }
+        }
+      }
+
+      // 4. Available Subscription Plans (Standard + Advanced)
+      item {
+        Text("Available ELVORA SaaS Plans", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = ElvoraForest)
       }
 
       items(plans) { plan ->
@@ -172,7 +323,7 @@ fun SubscriptionManagementScreen(viewModel: ElvoraViewModel) {
         ) {
           Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-              Column {
+              Column(modifier = Modifier.weight(1f)) {
                 Text(plan.planName, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ElvoraForest)
                 Text(plan.description, fontSize = 12.sp, color = ElvoraGrayText)
               }
@@ -202,14 +353,14 @@ fun SubscriptionManagementScreen(viewModel: ElvoraViewModel) {
 
             Button(
               onClick = {
-                selectedPlanForUpgrade = plan
+                selectedPlanName = plan.planName
                 showUpgradeDialog = true
               },
               modifier = Modifier.fillMaxWidth().height(42.dp),
               colors = ButtonDefaults.buttonColors(containerColor = ElvoraForest),
               shape = RoundedCornerShape(8.dp)
             ) {
-              Text("Select ${plan.planName} (${plan.billingDurationMonths} Months)", fontWeight = FontWeight.Bold, color = Color.White)
+              Text("Pay via Machhapuchchhre QR • ${plan.planName}", fontWeight = FontWeight.Bold, color = Color.White)
             }
           }
         }
@@ -218,84 +369,80 @@ fun SubscriptionManagementScreen(viewModel: ElvoraViewModel) {
   }
 
   if (showUpgradeDialog) {
+    QrPaymentVerificationDialog(
+      initialPlanName = selectedPlanName,
+      viewModel = viewModel,
+      onDismiss = { showUpgradeDialog = false },
+      onSubmittedConfirmation = { msg ->
+        showUpgradeDialog = false
+        confirmationDialogMessage = msg
+      }
+    )
+  }
+
+  confirmationDialogMessage?.let { msg ->
     AlertDialog(
-      onDismissRequest = { showUpgradeDialog = false },
-      title = { Text("Secure SaaS Subscription Payment") },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          val plan = selectedPlanForUpgrade ?: plans.firstOrNull()
-          if (plan != null) {
-            Text("Selected Plan: ${plan.planName} (${plan.billingDurationMonths} Months)", fontWeight = FontWeight.Bold)
-            Text("Total Amount: NPR %,.0f".format(plan.priceNpr), color = ElvoraGold, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-          }
-          Text("Select Payment Gateway (Nepal):", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("eSewa", "Khalti", "Fonepay", "Bank Transfer").forEach { method ->
-              FilterChip(
-                selected = selectedPaymentMethod == method,
-                onClick = { selectedPaymentMethod = method },
-                label = { Text(method, fontSize = 11.sp) }
-              )
-            }
-          }
-          OutlinedTextField(
-            value = transactionRef,
-            onValueChange = { transactionRef = it },
-            label = { Text("Transaction Reference / Voucher ID") },
-            placeholder = { Text("e.g. ESW-984123-REF") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-          )
-          Text("Secure manual payment verification will activate your subscription instantly upon admin approval.", fontSize = 11.sp, color = ElvoraGrayText)
+      onDismissRequest = { confirmationDialogMessage = null },
+      title = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Icon(Icons.Default.Verified, contentDescription = null, tint = ElvoraForest)
+          Text("Payment Verification", fontWeight = FontWeight.Bold)
         }
       },
+      text = { Text(msg, fontSize = 13.sp, lineHeight = 19.sp) },
       confirmButton = {
         Button(
-          onClick = {
-            val plan = selectedPlanForUpgrade ?: plans.firstOrNull()
-            if (plan != null) {
-              viewModel.submitSubscriptionPayment(
-                planName = plan.planName,
-                amountNpr = plan.priceNpr,
-                durationMonths = plan.billingDurationMonths,
-                paymentMethod = selectedPaymentMethod,
-                transactionRef = transactionRef.ifBlank { "NPR-PAY-${(1000..9999).random()}" }
-              )
-              showUpgradeDialog = false
-              transactionRef = ""
-            }
-          },
+          onClick = { confirmationDialogMessage = null },
           colors = ButtonDefaults.buttonColors(containerColor = ElvoraForest)
         ) {
-          Text("Submit Payment & Activate")
-        }
-      },
-      dismissButton = {
-        TextButton(onClick = { showUpgradeDialog = false }) {
-          Text("Cancel")
+          Text("Done")
         }
       }
+    )
+  }
+
+  proofToView?.let { target ->
+    PaymentEvidenceViewerDialog(
+      payment = target,
+      onDismiss = { proofToView = null }
     )
   }
 
   if (showPaymentHistoryDialog) {
     AlertDialog(
       onDismissRequest = { showPaymentHistoryDialog = false },
-      title = { Text("Payment & Invoice History") },
+      title = { Text("Payment & Invoice History", fontWeight = FontWeight.Bold) },
       text = {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.height(300.dp)) {
-          if (payments.isEmpty()) {
-            item { Text("No payment history recorded yet.", color = ElvoraGrayText, fontSize = 13.sp) }
+          if (invoices.isEmpty() && payments.isEmpty()) {
+            item { Text("No payment or invoice history recorded yet.", color = ElvoraGrayText, fontSize = 13.sp) }
           }
-          items(payments) { p ->
-            Card(shape = RoundedCornerShape(8.dp), colors = CardDefaults.cardColors(containerColor = ElvoraCream)) {
-              Column(modifier = Modifier.padding(10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                  Text(p.planName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                  Text("NPR %,.0f".format(p.amountNpr), fontWeight = FontWeight.Bold, color = ElvoraGold, fontSize = 13.sp)
+          if (invoices.isNotEmpty()) {
+            item { Text("Official Invoices", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = ElvoraForest) }
+            items(invoices) { inv ->
+              Card(shape = RoundedCornerShape(8.dp), colors = CardDefaults.cardColors(containerColor = ElvoraForest.copy(alpha = 0.08f))) {
+                Column(modifier = Modifier.padding(10.dp)) {
+                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(inv.invoiceNumber, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text("NPR %,.0f".format(inv.amountNpr), fontWeight = FontWeight.Bold, color = ElvoraForest, fontSize = 12.sp)
+                  }
+                  Text("${inv.planName} • Valid until ${dateFormat.format(Date(inv.expiryDateMillis))}", fontSize = 11.sp, color = ElvoraGrayText)
                 }
-                Text("Method: ${p.paymentMethod} • Ref: ${p.transactionReference}", fontSize = 11.sp, color = ElvoraGrayText)
-                Text("Status: ${p.status}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (p.status == "Approved") ElvoraGreen else ElvoraYellow)
+              }
+            }
+          }
+          if (payments.isNotEmpty()) {
+            item { Text("Submissions", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = ElvoraForest) }
+            items(payments) { p ->
+              Card(shape = RoundedCornerShape(8.dp), colors = CardDefaults.cardColors(containerColor = ElvoraCream)) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(p.planName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("NPR %,.0f".format(p.amountNpr), fontWeight = FontWeight.Bold, color = ElvoraGold, fontSize = 13.sp)
+                  }
+                  Text("Method: ${p.paymentMethod} • Ref: ${p.transactionReference}", fontSize = 11.sp, color = ElvoraGrayText)
+                  PaymentStatusBadge(status = p.status)
+                }
               }
             }
           }

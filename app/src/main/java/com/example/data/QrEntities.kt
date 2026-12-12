@@ -1,9 +1,17 @@
 package com.example.data
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "restaurant_qr_codes")
+@Entity(
+  tableName = "restaurant_qr_codes",
+  indices = [
+    Index(name = "idx_qr_rest_active", value = ["restaurantId", "isActive"]),
+    Index(name = "idx_qr_tokens", value = ["restaurantToken", "tableToken"]),
+    Index(name = "idx_qr_table_token", value = ["tableToken"])
+  ]
+)
 data class RestaurantQrCodeEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val restaurantId: Long,
@@ -56,7 +64,12 @@ data class QrOrderingSettingsEntity(
   val welcomeMessage: String = "Welcome to ELVORA! Browse our freshly prepared menu and order right from your table."
 )
 
-@Entity(tableName = "dining_sessions")
+@Entity(
+  tableName = "dining_sessions",
+  indices = [
+    Index(name = "idx_sessions_rest_tbl_status", value = ["restaurantId", "tableNumber", "status", "startedAt"])
+  ]
+)
 data class DiningSessionEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val sessionCode: String,
@@ -73,7 +86,16 @@ data class DiningSessionEntity(
   val closedAt: Long? = null
 )
 
-@Entity(tableName = "customer_orders")
+@Entity(
+  tableName = "customer_orders",
+  indices = [
+    Index(name = "idx_cust_orders_rest_created", value = ["restaurantId", "createdAt"]),
+    Index(name = "idx_cust_orders_session", value = ["sessionId", "createdAt"]),
+    Index(name = "idx_cust_orders_pos_id", value = ["posOrderId"]),
+    Index(name = "idx_cust_orders_sub_key", value = ["submissionKey"]),
+    Index(name = "idx_cust_orders_tbl_status", value = ["restaurantId", "tableNumber", "status"])
+  ]
+)
 data class CustomerOrderEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val orderNumber: String,
@@ -99,7 +121,10 @@ data class CustomerOrderEntity(
   val updatedAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "customer_order_items")
+@Entity(
+  tableName = "customer_order_items",
+  indices = [Index(name = "idx_cust_items_order_menu", value = ["customerOrderId", "menuItemId"])]
+)
 data class CustomerOrderItemEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val customerOrderId: Long,
@@ -113,7 +138,10 @@ data class CustomerOrderItemEntity(
   val specialInstructions: String = ""
 )
 
-@Entity(tableName = "order_customizations")
+@Entity(
+  tableName = "order_customizations",
+  indices = [Index(name = "idx_order_cust_item", value = ["customerOrderItemId"])]
+)
 data class OrderCustomizationEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val customerOrderItemId: Long,
@@ -122,7 +150,10 @@ data class OrderCustomizationEntity(
   val extraPrice: Double = 0.0
 )
 
-@Entity(tableName = "customer_order_status_history")
+@Entity(
+  tableName = "customer_order_status_history",
+  indices = [Index(name = "idx_cust_hist_order_ts", value = ["customerOrderId", "timestamp"])]
+)
 data class CustomerOrderStatusHistoryEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val customerOrderId: Long,
@@ -132,7 +163,13 @@ data class CustomerOrderStatusHistoryEntity(
   val timestamp: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "qr_scan_logs")
+@Entity(
+  tableName = "qr_scan_logs",
+  indices = [
+    Index(name = "idx_qr_scans_rest_ts", value = ["restaurantId", "scannedAt"]),
+    Index(name = "idx_qr_scans_code", value = ["qrCodeId"])
+  ]
+)
 data class QrScanLogEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val restaurantId: Long,
