@@ -78,6 +78,8 @@ sealed class ElvoraScreen {
   object SoundSettings : ElvoraScreen()
   object Settings : ElvoraScreen()
   object Support : ElvoraScreen()
+  object LoyaltyRewards : ElvoraScreen()
+  object NepaliVideoTour : ElvoraScreen()
   object Profile : ElvoraScreen()
   object Subscription : ElvoraScreen()
   object QrMenuHub : ElvoraScreen()
@@ -289,6 +291,7 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun getRememberedLoginEmail(): String = uiPrefs.getString("remembered_email", "") ?: ""
+  fun getRememberedLoginPassword(): String = if (isRememberMeEnabled()) (uiPrefs.getString("remembered_password", "") ?: "") else ""
 
   fun isRememberMeEnabled(): Boolean = uiPrefs.getBoolean("remember_me", false)
 
@@ -296,6 +299,14 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     uiPrefs.edit()
       .putBoolean("remember_me", remember)
       .putString("remembered_email", if (remember) emailOrPhone.trim() else "")
+      .apply()
+  }
+
+  fun saveRememberedLoginCredentials(emailOrPhone: String, password: String, remember: Boolean) {
+    uiPrefs.edit()
+      .putBoolean("remember_me", remember)
+      .putString("remembered_email", if (remember) emailOrPhone.trim() else "")
+      .putString("remembered_password", if (remember) password else "")
       .apply()
   }
 

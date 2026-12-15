@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.*
+import com.example.ui.viewmodel.ElvoraScreen
 import com.example.ui.viewmodel.ElvoraViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -87,6 +88,10 @@ fun SupportScreen(viewModel: ElvoraViewModel) {
               } catch (_: Exception) {
                 viewModel.showMessage("Helpline: +977-1-4567890")
               }
+            }
+            HorizontalDivider()
+            SupportRow(Icons.Default.VideoLibrary, "ELVORA App Video Tour (Nepali Voice)", "Pure Nepali voice narration & app walkthrough") {
+                viewModel.navigateTo(ElvoraScreen.NepaliVideoTour)
             }
             HorizontalDivider()
             SupportRow(Icons.Default.Book, "Documentation, FAQs & Tutorials", "View Standard Edition Guide") {

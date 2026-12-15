@@ -192,6 +192,8 @@ class MainActivity : ComponentActivity() {
                   is ElvoraScreen.SoundSettings -> "Order Notification Sounds"
                   is ElvoraScreen.Settings -> "Settings"
                   is ElvoraScreen.Support -> "Support"
+                  is ElvoraScreen.LoyaltyRewards -> "Customer Loyalty & Rewards"
+                  is ElvoraScreen.NepaliVideoTour -> "ELVORA Nepali Video Tour"
                   is ElvoraScreen.Profile -> "Profile"
                   is ElvoraScreen.Subscription -> "My Subscription"
                   is ElvoraScreen.QrMenuHub -> "QR Digital Menu & Ordering"
@@ -267,6 +269,8 @@ class MainActivity : ComponentActivity() {
                     is ElvoraScreen.SoundSettings -> SoundSettingsScreen(viewModel)
                     is ElvoraScreen.Settings -> SettingsScreen(viewModel)
                     is ElvoraScreen.Support -> SupportScreen(viewModel)
+                    is ElvoraScreen.LoyaltyRewards -> LoyaltyRewardsScreen(viewModel)
+                    is ElvoraScreen.NepaliVideoTour -> ElvoraNepaliVideoTourScreen(viewModel)
                     is ElvoraScreen.Profile -> ProfileScreen(viewModel)
                     is ElvoraScreen.Subscription -> SubscriptionManagementScreen(viewModel)
                     is ElvoraScreen.QrMenuHub -> QrMenuHubScreen(viewModel)

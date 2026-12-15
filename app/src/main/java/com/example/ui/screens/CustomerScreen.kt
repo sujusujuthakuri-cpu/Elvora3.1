@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.CustomerEntity
 import com.example.ui.theme.*
+import com.example.ui.viewmodel.ElvoraScreen
 import com.example.ui.viewmodel.ElvoraViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -71,6 +72,9 @@ fun CustomerScreen(viewModel: ElvoraViewModel) {
           }
         },
         actions = {
+          IconButton(onClick = { viewModel.navigateTo(ElvoraScreen.LoyaltyRewards) }) {
+            Icon(Icons.Default.CardGiftcard, contentDescription = "Loyalty & Rewards", tint = ElvoraGold)
+          }
           Button(
             onClick = { openAdd() },
             colors = ButtonDefaults.buttonColors(containerColor = ElvoraPrimary),

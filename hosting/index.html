@@ -22,15 +22,18 @@
     <!-- Root Portal View (when visited without ?r=restaurantToken) -->
     <div id="portal-view" class="state-screen hidden">
       <div class="portal-card">
-        <span class="portal-badge">ELVORA DIGITAL MENU</span>
-        <h1 class="state-title">Welcome to ELVORA QR Ordering</h1>
+        <div class="portal-logo-wrap">
+          <img src="./assets/elvora_logo.svg" alt="ELVORA Logo" class="portal-logo-img" />
+        </div>
+        <span class="portal-badge">ELVORA CAFE PLATFORM</span>
+        <h1 class="state-title">Welcome to ELVORA</h1>
         <p class="state-sub">
-          Scan any table or cafe counter QR code with your phone camera to browse dishes and place orders directly in your mobile browser.
+          Professional Digital QR Menu & Customer Ordering System. Scan any table QR code or enter your cafe code below to explore.
         </p>
         <form id="portal-token-form" class="portal-form">
-          <label for="portal-token-input" class="portal-label">Have a Cafe Menu Code?</label>
+          <label for="portal-token-input" class="portal-label">Enter Cafe Menu Token</label>
           <div class="portal-input-row">
-            <input id="portal-token-input" type="text" placeholder="e.g. elvora-ktm-01" autocomplete="off" required />
+            <input id="portal-token-input" type="text" placeholder="e.g. elvora-roastery-101" autocomplete="off" required />
             <button type="submit" class="btn-primary">Open Menu</button>
           </div>
         </form>

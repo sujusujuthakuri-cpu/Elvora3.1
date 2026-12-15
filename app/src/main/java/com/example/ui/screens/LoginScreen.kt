@@ -40,7 +40,7 @@ fun LoginScreen(
   var isPhoneRegisterMode by remember { mutableStateOf(false) }
 
   var emailOrPhone by remember { mutableStateOf(viewModel.getRememberedLoginEmail()) }
-  var password by remember { mutableStateOf("") }
+  var password by remember { mutableStateOf(viewModel.getRememberedLoginPassword()) }
   var passwordVisible by remember { mutableStateOf(false) }
   var rememberMe by remember { mutableStateOf(viewModel.isRememberMeEnabled()) }
 
@@ -215,7 +215,7 @@ fun LoginScreen(
           Button(
             onClick = {
               isLoading = true
-              viewModel.saveRememberedLoginEmail(emailOrPhone, rememberMe)
+              viewModel.saveRememberedLoginCredentials(emailOrPhone, password, rememberMe)
               viewModel.login(emailOrPhone, password) { success, msg ->
                 isLoading = false
                 if (!success) errorMessage = msg else viewModel.showMessage(msg)
