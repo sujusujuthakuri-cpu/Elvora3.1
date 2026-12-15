@@ -315,25 +315,61 @@ fun SubscriptionManagementScreen(viewModel: ElvoraViewModel) {
       }
 
       items(plans) { plan ->
+        val isAdvanced = plan.planName.contains("Advanced", ignoreCase = true)
         Card(
           shape = RoundedCornerShape(14.dp),
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-          elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+          colors = CardDefaults.cardColors(
+            containerColor = if (isAdvanced) MaterialTheme.colorScheme.surface.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surface
+          ),
+          border = if (isAdvanced) BorderStroke(1.dp, Color.Gray.copy(alpha = 0.4f)) else null,
+          elevation = CardDefaults.cardElevation(defaultElevation = if (isAdvanced) 1.dp else 2.dp),
           modifier = Modifier.fillMaxWidth()
         ) {
           Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
               Column(modifier = Modifier.weight(1f)) {
-                Text(plan.planName, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ElvoraForest)
-                Text(plan.description, fontSize = 12.sp, color = ElvoraGrayText)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  if (isAdvanced) Text("🔒", fontSize = 14.sp)
+                  Text(
+                    plan.planName,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = if (isAdvanced) Color.DarkGray else ElvoraForest
+                  )
+                  if (isAdvanced) {
+                    Surface(
+                      shape = RoundedCornerShape(6.dp),
+                      color = Color.Gray.copy(alpha = 0.18f)
+                    ) {
+                      Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                      ) {
+                        Text("🔒", fontSize = 10.sp)
+                        Text(
+                          "COMING SOON",
+                          fontSize = 10.sp,
+                          fontWeight = FontWeight.Bold,
+                          color = Color.DarkGray
+                        )
+                      }
+                    }
+                  }
+                }
+                Text(
+                  if (isAdvanced) "Planned upcoming premium tier • Currently locked." else plan.description,
+                  fontSize = 12.sp,
+                  color = ElvoraGrayText
+                )
               }
               Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = ElvoraGold.copy(alpha = 0.15f)
+                color = if (isAdvanced) Color.Gray.copy(alpha = 0.15f) else ElvoraGold.copy(alpha = 0.15f)
               ) {
                 Text(
                   "NPR %,.0f".format(plan.priceNpr),
-                  color = ElvoraGold,
+                  color = if (isAdvanced) Color.Gray else ElvoraGold,
                   fontWeight = FontWeight.ExtraBold,
                   fontSize = 15.sp,
                   modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -343,24 +379,47 @@ fun SubscriptionManagementScreen(viewModel: ElvoraViewModel) {
 
             HorizontalDivider(color = ElvoraBorderColor)
 
-            Text("Features Included:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ElvoraCharcoal)
+            Text(
+              if (isAdvanced) "Features Included (Locked):" else "Features Included:",
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+              color = if (isAdvanced) Color.Gray else ElvoraCharcoal
+            )
             plan.featuresList.split(",").forEach { feat ->
               Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ElvoraGreen, modifier = Modifier.size(14.dp))
-                Text(feat.trim(), fontSize = 12.sp, color = ElvoraCharcoal)
+                if (isAdvanced) {
+                  Text("🔒", fontSize = 12.sp)
+                  Text(feat.trim(), fontSize = 12.sp, color = Color.Gray)
+                } else {
+                  Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ElvoraGreen, modifier = Modifier.size(14.dp))
+                  Text(feat.trim(), fontSize = 12.sp, color = ElvoraCharcoal)
+                }
               }
             }
 
             Button(
               onClick = {
-                selectedPlanName = plan.planName
-                showUpgradeDialog = true
+                if (!isAdvanced) {
+                  selectedPlanName = plan.planName
+                  showUpgradeDialog = true
+                }
               },
+              enabled = !isAdvanced,
               modifier = Modifier.fillMaxWidth().height(42.dp),
-              colors = ButtonDefaults.buttonColors(containerColor = ElvoraForest),
+              colors = ButtonDefaults.buttonColors(
+                containerColor = if (isAdvanced) Color.LightGray else ElvoraForest,
+                disabledContainerColor = Color(0xFFE0E0E0)
+              ),
               shape = RoundedCornerShape(8.dp)
             ) {
-              Text("Pay via Machhapuchchhre QR • ${plan.planName}", fontWeight = FontWeight.Bold, color = Color.White)
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (isAdvanced) {
+                  Text("🔒", fontSize = 12.sp)
+                  Text("Coming Soon — Advanced Plan Locked", fontWeight = FontWeight.Bold, color = Color.DarkGray, fontSize = 13.sp)
+                } else {
+                  Text("Pay via Machhapuchchhre QR • ${plan.planName}", fontWeight = FontWeight.Bold, color = Color.White)
+                }
+              }
             }
           }
         }

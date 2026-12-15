@@ -462,7 +462,7 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
           Text("Financial Performance", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.onBackground)
           TextButton(onClick = { viewModel.navigateTo(ElvoraScreen.Finance) }) {
-            Text("View P&L", color = ElvoraPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("View P&L 🔒", color = ElvoraPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
           }
         }
       }
@@ -777,7 +777,7 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
             val wasteLocked = !entitlements.isFeatureUnlocked(ElvoraFeature.WASTE_EXPIRY_TRACKING)
             QuickLinkCard(
               modifier = Modifier.weight(1f),
-              title = if (recipesLocked) "Recipes (ADV)" else "Recipe Deductions",
+              title = if (recipesLocked) "Recipes 🔒 (Locked)" else "Recipe Deductions",
               icon = if (recipesLocked) Icons.Default.Lock else Icons.Default.Receipt,
               color = if (recipesLocked) ElvoraGrayText else ElvoraBlue
             ) {
@@ -785,7 +785,7 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
             }
             QuickLinkCard(
               modifier = Modifier.weight(1f),
-              title = if (wasteLocked) "Waste (ADV)" else "Waste & Expiry",
+              title = if (wasteLocked) "Waste 🔒 (Locked)" else "Waste & Expiry",
               icon = if (wasteLocked) Icons.Default.Lock else Icons.Default.DeleteSweep,
               color = if (wasteLocked) ElvoraGrayText else ElvoraYellow
             ) {
@@ -807,7 +807,7 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
             }
             QuickLinkCard(
               modifier = Modifier.weight(1f),
-              title = if (financeLocked) "Finance P&L (ADV)" else "Finance & P&L",
+              title = if (financeLocked) "Finance P&L 🔒 (Locked)" else "Finance & P&L",
               icon = if (financeLocked) Icons.Default.Lock else Icons.Default.AttachMoney,
               color = if (financeLocked) ElvoraGrayText else ElvoraGreen
             ) {
@@ -838,7 +838,7 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
             }
             QuickLinkCard(
               modifier = Modifier.weight(1f),
-              title = if (reportsLocked) "Reports (ADV)" else "Reports & Analytics",
+              title = if (reportsLocked) "Reports 🔒 (Locked)" else "Reports & Analytics",
               icon = if (reportsLocked) Icons.Default.Lock else Icons.Default.BarChart,
               color = if (reportsLocked) ElvoraGrayText else ElvoraGreen
             ) {

@@ -251,7 +251,7 @@ fun LandingScreen(
                   }
                 }
                 Text(
-                  "15-Day Free Trial (NPR 0) • Standard (NPR 6,580 / 11,999) • Advanced (NPR 19,999)",
+                  "15-Day Free Trial (NPR 0) • Standard (NPR 6,580 / 11,999) • Advanced (Coming Soon 🔒)",
                   color = ElvoraCream,
                   fontSize = 11.sp,
                   fontWeight = FontWeight.SemiBold
@@ -405,29 +405,84 @@ fun LandingScreen(
         )
       }
 
-      // Plan 4: Advanced Subscription (12 Months - Analytics, Costing & P&L)
+      // Plan 4: Advanced Subscription (Coming Soon - Locked)
       item {
-        FrontPagePlanCard(
-          badge = "Enterprise Intelligence Suite",
-          badgeColor = ElvoraGold,
-          title = "ELVORA Advanced Subscription",
-          duration = "12 Months Validity",
-          priceNpr = "NPR 19,999",
-          subtitle = "Complete operational suite plus Advanced Reports, Recipe Costing & Finance P&L.",
-          features = listOf(
-            "Everything in Standard 12 Months",
-            "Advanced Analytics & Profit Reports",
-            "Automated Recipe Costing & Stock Deduction",
-            "Food Waste & Expiry Loss Tracking",
-            "Multi-Period Finance & P&L Suite"
+        Card(
+          shape = RoundedCornerShape(16.dp),
+          colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
           ),
-          buttonText = "Subscribe Advanced (NPR 19,999)",
-          isHighlighted = false,
-          onSelect = {
-            selectedPlanForCheckout = "Advanced"
-            showSubscriptionCheckout = true
+          border = BorderStroke(1.dp, Color.Gray.copy(alpha = 0.4f)),
+          elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Surface(shape = RoundedCornerShape(20.dp), color = Color.Gray.copy(alpha = 0.15f)) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                  Text("🔒", fontSize = 12.sp)
+                  Text("COMING SOON", color = Color.DarkGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+              }
+              Text("12 Months Validity (Locked)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ElvoraGrayText)
+            }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.Bottom
+            ) {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                Text("🔒", fontSize = 15.sp)
+                Text("ELVORA Advanced Subscription", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.DarkGray)
+              }
+              Text("NPR 19,999", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = Color.Gray)
+            }
+
+            Text("Upcoming hospitality intelligence suite with Advanced Reports, Recipe Costing & Finance P&L.", fontSize = 12.sp, color = ElvoraGrayText)
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              listOf(
+                "Everything in Standard 12 Months",
+                "Advanced Analytics & Profit Reports 🔒",
+                "Automated Recipe Costing & Stock Deduction 🔒",
+                "Food Waste & Expiry Loss Tracking 🔒",
+                "Multi-Period Finance & P&L Suite 🔒"
+              ).forEach { feat ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  Text("🔒", fontSize = 12.sp)
+                  Text(feat, fontSize = 12.sp, color = Color.Gray)
+                }
+              }
+            }
+
+            Button(
+              onClick = {},
+              enabled = false,
+              colors = ButtonDefaults.buttonColors(
+                containerColor = Color.LightGray,
+                disabledContainerColor = Color(0xFFE0E0E0)
+              ),
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier.fillMaxWidth().height(44.dp)
+            ) {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("🔒", fontSize = 12.sp)
+                Text("Coming Soon — Advanced Plan Locked", fontWeight = FontWeight.Bold, color = Color.DarkGray, fontSize = 13.sp)
+              }
+            }
           }
-        )
+        }
       }
 
       // 4. Accepted Payment Gateways in Nepal

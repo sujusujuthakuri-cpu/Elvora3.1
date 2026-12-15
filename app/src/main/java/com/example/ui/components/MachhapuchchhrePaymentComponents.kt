@@ -244,8 +244,7 @@ fun QrPaymentVerificationDialog(
   val context = LocalContext.current
   val availablePaidPlans = listOf(
     SubscriptionPlanCatalog.PLAN_STANDARD_6M,
-    SubscriptionPlanCatalog.PLAN_STANDARD_12M,
-    SubscriptionPlanCatalog.PLAN_ADVANCED
+    SubscriptionPlanCatalog.PLAN_STANDARD_12M
   )
 
   var selectedPlan by remember(initialPlanName) {

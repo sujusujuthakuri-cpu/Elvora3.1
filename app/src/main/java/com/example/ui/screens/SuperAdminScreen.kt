@@ -692,17 +692,31 @@ fun SuperAdminScreen(
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
           ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(plan.planName, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ElvoraForest)
-                Text("NPR %,.0f / ${plan.billingDurationMonths} Mo".format(plan.priceNpr), fontWeight = FontWeight.Bold, color = ElvoraGold, fontSize = 15.sp)
+              val isAdv = plan.planName.contains("Advanced", ignoreCase = true)
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  if (isAdv) Text("🔒", fontSize = 14.sp)
+                  Text(plan.planName, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = if (isAdv) Color.DarkGray else ElvoraForest)
+                  if (isAdv) {
+                    Surface(shape = RoundedCornerShape(4.dp), color = Color.Gray.copy(alpha = 0.2f)) {
+                      Text("COMING SOON", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.DarkGray, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                    }
+                  }
+                }
+                Text("NPR %,.0f / ${plan.billingDurationMonths} Mo".format(plan.priceNpr), fontWeight = FontWeight.Bold, color = if (isAdv) Color.Gray else ElvoraGold, fontSize = 15.sp)
               }
-              Text(plan.description, fontSize = 12.sp, color = ElvoraGrayText)
+              Text(if (isAdv) "Planned upcoming enterprise suite • Currently locked." else plan.description, fontSize = 12.sp, color = ElvoraGrayText)
               HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-              Text("Included Features:", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+              Text(if (isAdv) "Included Features (Locked):" else "Included Features:", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
               plan.featuresList.split(",").forEach { feat ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                  Icon(Icons.Default.Check, contentDescription = null, tint = ElvoraGreen, modifier = Modifier.size(14.dp))
-                  Text(feat.trim(), fontSize = 12.sp)
+                  if (isAdv) {
+                    Text("🔒", fontSize = 12.sp)
+                    Text(feat.trim(), fontSize = 12.sp, color = Color.Gray)
+                  } else {
+                    Icon(Icons.Default.Check, contentDescription = null, tint = ElvoraGreen, modifier = Modifier.size(14.dp))
+                    Text(feat.trim(), fontSize = 12.sp)
+                  }
                 }
               }
             }

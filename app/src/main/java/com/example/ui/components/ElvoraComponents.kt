@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -209,8 +211,21 @@ fun ElvoraBottomNavigationBar(
       onClick = onQuickActionClick
     )
     NavigationBarItem(
-      icon = { Icon(Icons.Default.BarChart, contentDescription = "Analytics") },
-      label = { Text("Analytics") },
+      icon = {
+        BadgedBox(
+          badge = {
+            Surface(
+              shape = RoundedCornerShape(4.dp),
+              color = Color.Gray.copy(alpha = 0.2f)
+            ) {
+              Text("🔒", fontSize = 9.sp)
+            }
+          }
+        ) {
+          Icon(Icons.Default.BarChart, contentDescription = "Analytics")
+        }
+      },
+      label = { Text("Analytics 🔒") },
       selected = currentRoute == "Reports",
       onClick = { onNavigate("Reports") }
     )
@@ -255,7 +270,7 @@ fun QuickActionBottomSheet(
       QuickActionItem("LowStock", "Smart Low-Stock Reorder", "View shortages & reorder items", Icons.Default.Warning, ElvoraPrimary),
       QuickActionItem("ShiftClosing", "Staff Shift Handover & Closing", "Count cash drawer & close shift", Icons.Default.LockClock, ElvoraGreen),
       QuickActionItem("KDS", "Kitchen KDS & Delay Alerts", "Monitor prep times & ready tickets", Icons.Default.Kitchen, ElvoraPurple),
-      QuickActionItem("WasteTracker", "Log Food Waste & Expiry", "Track spoilage & expired inventory", Icons.Default.DeleteSweep, ElvoraYellow),
+      QuickActionItem("WasteTracker", "Log Food Waste & Expiry 🔒", "Coming Soon – Advanced Feature (Locked)", Icons.Default.Lock, Color.Gray),
       QuickActionItem("Customers", "Customer Directory", "Add or manage regular guests", Icons.Default.People, ElvoraBlue),
       QuickActionItem("Staff", "Staff & Payroll", "Add staff, roles & attendance", Icons.Default.Badge, ElvoraGreen)
     )
@@ -679,3 +694,114 @@ fun QuickPurchaseDialog(
     dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
   )
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ComingSoonAdvancedFeatureScreen(
+  featureName: String,
+  onBackClick: () -> Unit,
+  onExplorePlans: () -> Unit
+) {
+  Scaffold(
+    topBar = {
+      TopAppBar(
+        title = {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("🔒", fontSize = 16.sp)
+            Text(featureName, fontWeight = FontWeight.Bold)
+          }
+        },
+        navigationIcon = {
+          IconButton(onClick = onBackClick) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+          }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+      )
+    },
+    containerColor = MaterialTheme.colorScheme.background
+  ) { padding ->
+    Box(
+      modifier = Modifier
+        .padding(padding)
+        .fillMaxSize()
+        .padding(20.dp),
+      contentAlignment = Alignment.Center
+    ) {
+      Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color.Gray.copy(alpha = 0.3f)),
+        modifier = Modifier
+          .fillMaxWidth()
+          .widthIn(max = 500.dp)
+      ) {
+        Column(
+          modifier = Modifier.padding(28.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+          Surface(
+            shape = CircleShape,
+            color = Color.Gray.copy(alpha = 0.15f),
+            modifier = Modifier.size(72.dp)
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Text("🔒", fontSize = 32.sp)
+            }
+          }
+
+          Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color.Gray.copy(alpha = 0.18f)
+          ) {
+            Text(
+              "COMING SOON • ADVANCED TIER",
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+              fontWeight = FontWeight.Bold,
+              fontSize = 11.sp,
+              color = Color.DarkGray
+            )
+          }
+
+          Text(
+            "Coming Soon – Advanced Features",
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 20.sp,
+            color = ElvoraCharcoal,
+            textAlign = TextAlign.Center
+          )
+
+          Text(
+            "$featureName is part of the upcoming ELVORA Advanced Subscription. This exclusive module is currently locked and will be made available upon the official release of the Advanced plan.",
+            fontSize = 13.sp,
+            color = ElvoraGrayText,
+            lineHeight = 20.sp,
+            textAlign = TextAlign.Center
+          )
+
+          Spacer(modifier = Modifier.height(6.dp))
+
+          Button(
+            onClick = onExplorePlans,
+            colors = ButtonDefaults.buttonColors(containerColor = ElvoraForest),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth().height(46.dp)
+          ) {
+            Text("View Subscription Plans", fontWeight = FontWeight.Bold, color = Color.White)
+          }
+
+          OutlinedButton(
+            onClick = onBackClick,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth().height(44.dp)
+          ) {
+            Text("Back to Dashboard", color = ElvoraPrimary, fontWeight = FontWeight.SemiBold)
+          }
+        }
+      }
+    }
+  }
+}
+

@@ -157,25 +157,78 @@ fun SubscriptionPlanScreen(
         )
       }
 
-      // 4. Advanced Subscription (12 Months - NPR 19,999)
+      // 4. Advanced Subscription (Coming Soon - Locked)
       item {
-        AlvorazPlanSelectionCard(
-          badge = "Advanced Enterprise Suite",
-          badgeColor = ElvoraGold,
-          title = "ELVORA Advanced Subscription",
-          duration = "12 Months Validity",
-          priceFormatted = "NPR 19,999",
-          description = "Unlocks Advanced Reports & Analytics, Automated Recipe Costing, Waste Tracking, and Finance P&L.",
-          features = listOf(
-            "Everything in Standard 12 Months",
-            "Advanced Analytics & Profit Reports",
-            "Automated Recipe Costing & Stock Deduction",
-            "Food Waste & Expiry Loss Tracking",
-            "Multi-Period Finance & P&L Suite"
-          ),
-          isSelected = selectedPlan == "Advanced",
-          onClick = { selectedPlan = "Advanced" }
-        )
+        Card(
+          modifier = Modifier.fillMaxWidth(),
+          shape = RoundedCornerShape(16.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)),
+          border = BorderStroke(1.dp, Color.Gray.copy(alpha = 0.4f)),
+          elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        ) {
+          Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color.Gray.copy(alpha = 0.15f)
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                  Text("🔒", fontSize = 12.sp)
+                  Text(
+                    text = "COMING SOON",
+                    color = Color.DarkGray,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                  )
+                }
+              }
+              Text("NPR 19,999", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.Gray)
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
+              Column {
+                Text("ELVORA Advanced Subscription", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.DarkGray)
+                Text("12 Months Validity (Locked)", fontSize = 12.sp, color = ElvoraGrayText, fontWeight = FontWeight.SemiBold)
+              }
+            }
+            Text("Unlocks Advanced Reports & Analytics, Automated Recipe Costing, Waste Tracking, and Finance P&L.", fontSize = 12.sp, color = ElvoraGrayText, lineHeight = 16.sp)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              listOf(
+                "Everything in Standard 12 Months",
+                "Advanced Analytics & Profit Reports 🔒",
+                "Automated Recipe Costing & Stock Deduction 🔒",
+                "Food Waste & Expiry Loss Tracking 🔒",
+                "Multi-Period Finance & P&L Suite 🔒"
+              ).forEach { feat ->
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                  Text("🔒", fontSize = 12.sp)
+                  Text(feat, fontSize = 12.sp, color = Color.Gray)
+                }
+              }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Button(
+              onClick = {},
+              enabled = false,
+              modifier = Modifier.fillMaxWidth().height(44.dp),
+              colors = ButtonDefaults.buttonColors(containerColor = Color.LightGray),
+              shape = RoundedCornerShape(10.dp)
+            ) {
+              Text("Coming Soon — Advanced Plan Locked", fontWeight = FontWeight.Bold, color = Color.DarkGray, fontSize = 13.sp)
+            }
+          }
+        }
       }
 
       item {
@@ -184,12 +237,15 @@ fun SubscriptionPlanScreen(
           onClick = {
             if (selectedPlan == "Free Trial") {
               onPlanSelected(selectedPlan)
-            } else if (viewModel != null) {
-              showQrCheckoutForPlan = selectedPlan
-            } else {
-              onPlanSelected(selectedPlan)
+            } else if (selectedPlan != "Advanced") {
+              if (viewModel != null) {
+                showQrCheckoutForPlan = selectedPlan
+              } else {
+                onPlanSelected(selectedPlan)
+              }
             }
           },
+          enabled = selectedPlan != "Advanced",
           modifier = Modifier.fillMaxWidth().height(52.dp),
           colors = ButtonDefaults.buttonColors(containerColor = ElvoraForest),
           shape = RoundedCornerShape(12.dp)

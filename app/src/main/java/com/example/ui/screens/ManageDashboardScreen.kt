@@ -184,7 +184,7 @@ fun ManageDashboardScreen(viewModel: ElvoraViewModel) {
         ManagementSectionCard("Table & Space Management", Icons.Default.TableRestaurant, ElvoraBlue) {
           viewModel.navigateTo(ElvoraScreen.Tables)
         }
-        ManagementSectionCard("Finance & P&L Management", Icons.Default.AttachMoney, ElvoraGreen) {
+        ManagementSectionCard("Finance & P&L Management", Icons.Default.AttachMoney, ElvoraGreen, isLocked = true) {
           viewModel.navigateTo(ElvoraScreen.Finance)
         }
         ManagementSectionCard("Inventory & Stock Management", Icons.Default.Inventory2, ElvoraYellow) {
@@ -196,10 +196,10 @@ fun ManageDashboardScreen(viewModel: ElvoraViewModel) {
         ManagementSectionCard("Staff Shift Handover & Cash Closing", Icons.Default.LockClock, ElvoraGreen) {
           viewModel.navigateTo(ElvoraScreen.ShiftClosing)
         }
-        ManagementSectionCard("Recipe Ingredient Consumption", Icons.Default.Receipt, ElvoraBlue) {
+        ManagementSectionCard("Recipe Ingredient Consumption", Icons.Default.Receipt, ElvoraBlue, isLocked = true) {
           viewModel.navigateTo(ElvoraScreen.Recipes)
         }
-        ManagementSectionCard("Food Waste & Expiry Tracker", Icons.Default.DeleteSweep, ElvoraYellow) {
+        ManagementSectionCard("Food Waste & Expiry Tracker", Icons.Default.DeleteSweep, ElvoraYellow, isLocked = true) {
           viewModel.navigateTo(ElvoraScreen.WasteTracker)
         }
         ManagementSectionCard("Kitchen Display System (KDS)", Icons.Default.Kitchen, ElvoraPurple) {
@@ -211,7 +211,7 @@ fun ManageDashboardScreen(viewModel: ElvoraViewModel) {
         ManagementSectionCard("Customer Directory", Icons.Default.People, ElvoraBlue) {
           viewModel.navigateTo(ElvoraScreen.Customers)
         }
-        ManagementSectionCard("Reports & Analytics", Icons.Default.BarChart, ElvoraBlue) {
+        ManagementSectionCard("Reports & Analytics", Icons.Default.BarChart, ElvoraBlue, isLocked = true) {
           viewModel.navigateTo(ElvoraScreen.Reports)
         }
         ManagementSectionCard("User Profile & Security", Icons.Default.Person, ElvoraPurple) {
@@ -355,12 +355,20 @@ fun ManageDashboardScreen(viewModel: ElvoraViewModel) {
 }
 
 @Composable
-fun ManagementSectionCard(title: String, icon: ImageVector, color: Color, onClick: () -> Unit) {
+fun ManagementSectionCard(
+  title: String,
+  icon: ImageVector,
+  color: Color,
+  isLocked: Boolean = false,
+  onClick: () -> Unit
+) {
   Card(
     modifier = Modifier.fillMaxWidth().clickable { onClick() },
     shape = RoundedCornerShape(12.dp),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    colors = CardDefaults.cardColors(
+      containerColor = if (isLocked) MaterialTheme.colorScheme.surface.copy(alpha = 0.75f) else MaterialTheme.colorScheme.surface
+    ),
+    elevation = CardDefaults.cardElevation(defaultElevation = if (isLocked) 1.dp else 1.dp)
   ) {
     Row(
       modifier = Modifier.padding(16.dp).fillMaxWidth(),
@@ -368,12 +376,54 @@ fun ManagementSectionCard(title: String, icon: ImageVector, color: Color, onClic
       horizontalArrangement = Arrangement.SpaceBetween
     ) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Box(modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
-          Icon(icon, contentDescription = title, tint = color, modifier = Modifier.size(22.dp))
+        Box(
+          modifier = Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (isLocked) Color.Gray.copy(alpha = 0.15f) else color.copy(alpha = 0.15f)),
+          contentAlignment = Alignment.Center
+        ) {
+          Icon(
+            if (isLocked) Icons.Default.Lock else icon,
+            contentDescription = title,
+            tint = if (isLocked) Color.Gray else color,
+            modifier = Modifier.size(22.dp)
+          )
         }
-        Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Column {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+              title,
+              fontWeight = FontWeight.Bold,
+              fontSize = 15.sp,
+              color = if (isLocked) Color.DarkGray else MaterialTheme.colorScheme.onSurface
+            )
+            if (isLocked) {
+              Text("🔒", fontSize = 12.sp)
+            }
+          }
+          if (isLocked) {
+            Text("Coming Soon • Advanced Plan (Locked)", fontSize = 11.sp, color = Color.Gray, fontWeight = FontWeight.SemiBold)
+          }
+        }
       }
-      Icon(Icons.Default.ChevronRight, contentDescription = null, tint = ElvoraGrayText)
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (isLocked) {
+          Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = Color.Gray.copy(alpha = 0.15f)
+          ) {
+            Text(
+              "LOCKED",
+              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+              fontSize = 9.sp,
+              fontWeight = FontWeight.Bold,
+              color = Color.DarkGray
+            )
+          }
+        }
+        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = ElvoraGrayText)
+      }
     }
   }
 }

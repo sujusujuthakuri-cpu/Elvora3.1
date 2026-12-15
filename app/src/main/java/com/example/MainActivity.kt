@@ -32,6 +32,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.audio.ActiveOrderNotification
 import com.example.ui.components.*
 import com.example.ui.screens.*
+import com.example.payment.ElvoraFeature
 import com.example.ui.theme.ElvoraTheme
 import com.example.ui.viewmodel.ElvoraScreen
 import com.example.ui.viewmodel.ElvoraViewModel
@@ -256,15 +257,55 @@ class MainActivity : ComponentActivity() {
                     is ElvoraScreen.Tables -> TableManagementScreen(viewModel)
                     is ElvoraScreen.Menu -> MenuManagementScreen(viewModel)
                     is ElvoraScreen.Manage -> ManageDashboardScreen(viewModel)
-                    is ElvoraScreen.Finance -> FinanceScreen(viewModel)
+                    is ElvoraScreen.Finance -> {
+                      if (!viewModel.isFeatureUnlocked(ElvoraFeature.ADVANCED_FINANCE_PNL)) {
+                        ComingSoonAdvancedFeatureScreen(
+                          featureName = "Finance & P&L Suite",
+                          onBackClick = { viewModel.navigateBack() },
+                          onExplorePlans = { viewModel.navigateTo(ElvoraScreen.Subscription) }
+                        )
+                      } else {
+                        FinanceScreen(viewModel)
+                      }
+                    }
                     is ElvoraScreen.Inventory -> InventoryScreen(viewModel)
                     is ElvoraScreen.LowStock -> LowStockScreen(viewModel)
                     is ElvoraScreen.ShiftClosing -> ShiftClosingScreen(viewModel)
-                    is ElvoraScreen.Recipes -> RecipesScreen(viewModel)
-                    is ElvoraScreen.WasteTracker -> WasteTrackerScreen(viewModel)
+                    is ElvoraScreen.Recipes -> {
+                      if (!viewModel.isFeatureUnlocked(ElvoraFeature.RECIPE_COSTING_AUTO_DEDUCT)) {
+                        ComingSoonAdvancedFeatureScreen(
+                          featureName = "Recipe Costing & Auto Deduction",
+                          onBackClick = { viewModel.navigateBack() },
+                          onExplorePlans = { viewModel.navigateTo(ElvoraScreen.Subscription) }
+                        )
+                      } else {
+                        RecipesScreen(viewModel)
+                      }
+                    }
+                    is ElvoraScreen.WasteTracker -> {
+                      if (!viewModel.isFeatureUnlocked(ElvoraFeature.WASTE_EXPIRY_TRACKING)) {
+                        ComingSoonAdvancedFeatureScreen(
+                          featureName = "Food Waste & Expiry Tracking",
+                          onBackClick = { viewModel.navigateBack() },
+                          onExplorePlans = { viewModel.navigateTo(ElvoraScreen.Subscription) }
+                        )
+                      } else {
+                        WasteTrackerScreen(viewModel)
+                      }
+                    }
                     is ElvoraScreen.Customers -> CustomerScreen(viewModel)
                     is ElvoraScreen.Staff -> StaffScreen(viewModel)
-                    is ElvoraScreen.Reports -> ReportsScreen(viewModel)
+                    is ElvoraScreen.Reports -> {
+                      if (!viewModel.isFeatureUnlocked(ElvoraFeature.ADVANCED_ANALYTICS_REPORTS)) {
+                        ComingSoonAdvancedFeatureScreen(
+                          featureName = "Advanced Reports & Profit Analytics",
+                          onBackClick = { viewModel.navigateBack() },
+                          onExplorePlans = { viewModel.navigateTo(ElvoraScreen.Subscription) }
+                        )
+                      } else {
+                        ReportsScreen(viewModel)
+                      }
+                    }
                     is ElvoraScreen.KDS -> KDSScreen(viewModel)
                     is ElvoraScreen.SoundSettings -> SoundSettingsScreen(viewModel)
                     is ElvoraScreen.Settings -> SettingsScreen(viewModel)

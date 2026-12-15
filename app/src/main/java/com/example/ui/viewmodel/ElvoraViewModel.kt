@@ -205,13 +205,13 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
 
   fun navigateTo(screen: ElvoraScreen) {
     val gatedFeature = requiredFeatureForScreen(screen)
+    if (gatedFeature != null && gatedFeature.requiredTier == ElvoraPlanTier.ADVANCED) {
+      showMessage("Coming Soon – Advanced Features: ${gatedFeature.title} is locked and will be available in the upcoming ELVORA Advanced Subscription.")
+      currentScreen = ElvoraScreen.Subscription
+      return
+    }
     if (gatedFeature != null && !isFeatureUnlocked(gatedFeature)) {
-      val needed = if (gatedFeature.requiredTier == ElvoraPlanTier.ADVANCED) {
-        "Advanced"
-      } else {
-        "Standard or Free Trial"
-      }
-      showMessage("${gatedFeature.title} requires an active verified $needed subscription.")
+      showMessage("${gatedFeature.title} requires an active verified Standard or Free Trial subscription.")
       currentScreen = ElvoraScreen.Subscription
       return
     }
