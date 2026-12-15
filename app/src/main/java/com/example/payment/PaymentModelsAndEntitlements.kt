@@ -50,7 +50,6 @@ enum class ElvoraPlanTier {
 enum class ElvoraFeature(val title: String, val requiredTier: ElvoraPlanTier) {
   POS_BILLING("POS & Quick Billing", ElvoraPlanTier.FREE_TRIAL),
   KDS("Kitchen Display System (KDS)", ElvoraPlanTier.FREE_TRIAL),
-  QR_MENU_ORDERING("QR Digital Menu & Self-Ordering", ElvoraPlanTier.FREE_TRIAL),
   TABLES("Table & Floor Management", ElvoraPlanTier.FREE_TRIAL),
   INVENTORY_BASIC("Inventory & Low-Stock Alerts", ElvoraPlanTier.FREE_TRIAL),
   SHIFT_HANDOVER("Shift Handover & Cash Closing", ElvoraPlanTier.FREE_TRIAL),
@@ -121,8 +120,8 @@ object SubscriptionPlanCatalog {
       planName = PLAN_STANDARD_6M,
       billingDurationMonths = 6,
       priceNpr = PRICE_STANDARD_6M_NPR,
-      description = "Essential POS, QR Digital Menu, Inventory & KDS (6 Months)",
-      featuresList = "POS Billing, QR Digital Menu, Inventory Alerts, Live KDS, Tables, Staff Roles, Shift Handover",
+      description = "Essential POS, Table Management, Inventory & KDS (6 Months)",
+      featuresList = "POS Billing, Table Management, Inventory Alerts, Live KDS, Staff Roles, Shift Handover",
       isActive = true
     ),
     SubscriptionPlanEntity(

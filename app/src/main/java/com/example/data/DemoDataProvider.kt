@@ -227,6 +227,57 @@ object DemoDataProvider {
       expectedPrepMinutes = 5,
       addonsConfig = "Vanilla Ice Cream Scoop:80"
     ),
+    MenuItemEntity(
+      restaurantId = 1L,
+      name = "Elvora Duo MoMo & Latte Combo",
+      category = "Combo Offers",
+      price = 490.0,
+      description = "2 Plates Chicken MoMo + 2 Iced Caramel Lattes + Spicy Achar Dip (Save 22%).",
+      imageUrl = "res:img_dish_momo",
+      isVeg = false,
+      isAvailable = true,
+      isFeatured = true,
+      expectedPrepMinutes = 14,
+      addonsConfig = "Cheese Topping:60,Extra Latte Shot:70",
+      enableSpiceLevel = true,
+      originalPrice = 630.0,
+      offerBadge = "22% OFF COMBO",
+      isCombo = true
+    ),
+    MenuItemEntity(
+      restaurantId = 1L,
+      name = "Burger, Fries & Mango Lassi Combo",
+      category = "Combo Offers",
+      price = 540.0,
+      description = "Smash Crispy Chicken Burger, salted peri-peri fries & Fresh Mango Lassi.",
+      imageUrl = "res:img_dish_thali",
+      isVeg = false,
+      isAvailable = true,
+      isFeatured = true,
+      expectedPrepMinutes = 15,
+      addonsConfig = "Double Cheese Melt:65,Large Lassi Upgrade:40",
+      enableSpiceLevel = true,
+      originalPrice = 680.0,
+      offerBadge = "COMBO DEAL",
+      isCombo = true
+    ),
+    MenuItemEntity(
+      restaurantId = 1L,
+      name = "Royal Himalayan Thali Offer",
+      category = "Main Course",
+      price = 440.0,
+      description = "Chef's special discounted platter with saffron rice, butter chicken, dal & gulab jamun.",
+      imageUrl = "res:img_dish_biryani",
+      isVeg = false,
+      isAvailable = true,
+      isFeatured = true,
+      expectedPrepMinutes = 16,
+      addonsConfig = "Garlic Naan Swap:40",
+      enableSpiceLevel = true,
+      originalPrice = 560.0,
+      offerBadge = "SPECIAL OFFER -21%",
+      isCombo = false
+    ),
     // Tenant 2 (Pokhara Lakeside Cafe) isolated dishes
     MenuItemEntity(
       restaurantId = 2L,
@@ -239,7 +290,9 @@ object DemoDataProvider {
       isAvailable = true,
       isFeatured = true,
       expectedPrepMinutes = 20,
-      enableSpiceLevel = true
+      enableSpiceLevel = true,
+      originalPrice = 790.0,
+      offerBadge = "LAKESIDE SPECIAL"
     ),
     MenuItemEntity(
       restaurantId = 2L,
@@ -256,41 +309,6 @@ object DemoDataProvider {
       enableSugarLevel = true
     )
   )
-
-  fun demoQrDesign(restaurantId: Long = 1L, restaurantName: String = "ELVORA Fine Dining & Bar"): QrDesignEntity =
-    QrDesignEntity(
-      restaurantId = restaurantId,
-      templateName = "Modern",
-      restaurantDisplayName = restaurantName,
-      showLogo = true,
-      showTableNumber = true,
-      showBorder = true,
-      qrColorHex = "#252525",
-      backgroundColorHex = "#FFFFFF",
-      borderColorHex = "#C8102E",
-      frameStyle = "Rounded Card",
-      headerText = "SCAN TO ORDER",
-      footerText = "Powered by ELVORA",
-      scanMessage = "Browse menu, customize dishes & order directly"
-    )
-
-  fun demoQrSettings(restaurantId: Long = 1L): QrOrderingSettingsEntity =
-    QrOrderingSettingsEntity(
-      restaurantId = restaurantId,
-      qrOrderingEnabled = true,
-      selfOrderingEnabled = true,
-      onlinePaymentEnabled = true,
-      paymentGatewayName = "Fonepay / eSewa",
-      allowGuestOrdering = true,
-      minimumOrderAmount = 0.0,
-      taxRatePercent = 13.0,
-      serviceChargePercent = 10.0,
-      customerNotificationsEnabled = true,
-      orderNotificationSoundEnabled = true,
-      allowAdditionalOrders = true,
-      showSoldOutItems = true,
-      welcomeMessage = "Welcome! Scan, customize your dish, and order straight to your table."
-    )
 
   fun demoInventory(): List<InventoryItemEntity> = listOf(
     InventoryItemEntity(itemName = "Basmati Rice", category = "Grains", currentStock = 120, minStock = 25, unit = "Kg", unitPrice = 140.0, supplierName = "Himalayan Agro", expiryDate = "2027-03-15"),

@@ -40,7 +40,43 @@ data class MenuItemEntity(
   val extrasConfig: String = "", // Format: "Spicy Achar:30,Garlic Dip:40"
   val enableSpiceLevel: Boolean = false,
   val enableSugarLevel: Boolean = false,
-  val enableIceLevel: Boolean = false
+  val enableIceLevel: Boolean = false,
+  val originalPrice: Double = 0.0,
+  val offerBadge: String = "",
+  val isCombo: Boolean = false,
+  val sortOrder: Int = 0
+)
+
+@Entity(
+  tableName = "qr_codes",
+  indices = [
+    Index(name = "idx_qr_rest_active", value = ["restaurantId", "isActive"]),
+    Index(name = "idx_qr_token", value = ["qrToken"], unique = true)
+  ]
+)
+data class QrCodeEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+  val restaurantId: Long = 1L,
+  val qrToken: String,
+  val qrType: String, // "RESTAURANT_MENU" or "TABLE"
+  val tableId: Long = 0L,
+  val tableNumber: String = "",
+  val tableName: String,
+  val area: String = "",
+  val targetUrl: String,
+  val isActive: Boolean = true,
+  val createdAtMillis: Long = System.currentTimeMillis(),
+  val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
+  tableName = "qr_order_links",
+  indices = [Index(name = "idx_qr_order_cloud_id", value = ["cloudOrderId"], unique = true)]
+)
+data class QrOrderLinkEntity(
+  @PrimaryKey val localOrderId: Long,
+  val cloudOrderId: String,
+  val restaurantToken: String
 )
 
 @Entity(

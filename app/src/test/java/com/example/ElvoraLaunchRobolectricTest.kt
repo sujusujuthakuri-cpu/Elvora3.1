@@ -10,8 +10,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ElvoraDatabase
+import com.example.data.ElvoraRepository
+import com.example.util.PasswordHasher
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -80,6 +83,50 @@ class ElvoraLaunchRobolectricTest {
       uncaughtErrors.isEmpty()
     )
     assertTrue(composeRule.onAllNodesWithText("ELVORA Client Registration").fetchSemanticsNodes().isNotEmpty())
+  }
+
+  @Test
+  fun `login page supports phone number and password registration with normalized login lookup`() {
+    composeRule.waitForIdle()
+    val splashNodes = composeRule.onAllNodesWithTag("elvora_splash_screen").fetchSemanticsNodes()
+    if (splashNodes.isNotEmpty()) {
+      composeRule.onNodeWithTag("elvora_splash_screen").performClick()
+      composeRule.waitForIdle()
+    }
+
+    composeRule.onNodeWithText("Login").performClick()
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("login_mode_phone_register").performClick()
+    composeRule.waitForIdle()
+
+    val formattedPhone = "+977 980-5551234"
+    val rawDigits10 = "9805551234"
+    composeRule.onNodeWithTag("login_reg_phone_input").performTextInput(formattedPhone)
+    composeRule.onNodeWithTag("login_reg_name_input").performTextInput("Himalayan Brew")
+    composeRule.onNodeWithTag("login_reg_password_input").performScrollTo().performTextInput("secret99")
+    composeRule.onNodeWithTag("login_reg_confirm_password_input").performScrollTo().performTextInput("secret99")
+    composeRule.onNodeWithTag("login_reg_submit_button").performScrollTo().performClick()
+
+    composeRule.waitUntil(timeoutMillis = 8000L) {
+      composeRule.onAllNodesWithTag("dashboard_greeting_text").fetchSemanticsNodes().isNotEmpty()
+    }
+    composeRule.onNodeWithTag("dashboard_greeting_text").assertIsDisplayed()
+
+    // Verify normalized phone lookup works both with formatted number and 10-digit suffix
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = ElvoraDatabase.getDatabase(context)
+    val repo = ElvoraRepository(db.elvoraDao(), db.saasDao(), db.subscriptionDao(), db)
+    runBlocking {
+      val byFormatted = repo.getUserByEmailOrPhone(formattedPhone)
+      val byNormalized = repo.getUserByEmailOrPhone(rawDigits10)
+      assertNotNull(byFormatted)
+      assertNotNull(byNormalized)
+      assertEquals(byFormatted?.id, byNormalized?.id)
+      assertEquals("Himalayan Brew", byNormalized?.fullName)
+      assertTrue(PasswordHasher.verifyPassword("secret99", byNormalized!!.passwordHash))
+    }
+    assertTrue(uncaughtErrors.isEmpty())
   }
 
   @Test

@@ -269,22 +269,6 @@ fun SoundSettingsScreen(viewModel: ElvoraViewModel) {
                 modifier = Modifier.testTag("toggle_system_notification")
               )
             }
-
-            HorizontalDivider()
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text("Allow Customer Screen Sound Alerts", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                Text("Plays notification chime & shows alert when customer orders food", fontSize = 11.sp, color = ElvoraGrayText)
-              }
-              Switch(
-                checked = soundSettings.announceCustomerScreen,
-                onCheckedChange = { viewModel.updateSoundSettings(soundSettings.copy(announceCustomerScreen = it)) }
-              )
-            }
           }
         }
       }

@@ -29,7 +29,6 @@ fun ProfileScreen(viewModel: ElvoraViewModel) {
   var email by remember { mutableStateOf(viewModel.currentUserEmail) }
   var role by remember { mutableStateOf(viewModel.currentUserRole) }
   var phone by remember { mutableStateOf(viewModel.currentUserPhone) }
-  var showQrDialog by remember { mutableStateOf(false) }
 
   Scaffold(
     topBar = {
@@ -38,11 +37,6 @@ fun ProfileScreen(viewModel: ElvoraViewModel) {
         navigationIcon = {
           IconButton(onClick = { viewModel.navigateBack() }) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-          }
-        },
-        actions = {
-          IconButton(onClick = { showQrDialog = true }) {
-            Icon(Icons.Default.QrCode2, contentDescription = "Business QR")
           }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -136,28 +130,6 @@ fun ProfileScreen(viewModel: ElvoraViewModel) {
           Text("Sign Out", fontWeight = FontWeight.Bold, color = ElvoraPrimary)
         }
       }
-    }
-
-    if (showQrDialog) {
-      AlertDialog(
-        onDismissRequest = { showQrDialog = false },
-        title = { Text("Workspace Digital ID", fontWeight = FontWeight.Bold) },
-        text = {
-          Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            Box(
-              modifier = Modifier.size(140.dp).background(ElvoraPrimary.copy(alpha = 0.1f), RoundedCornerShape(16.dp)),
-              contentAlignment = Alignment.Center
-            ) {
-              Icon(Icons.Default.QrCode2, contentDescription = "QR Code", tint = ElvoraPrimary, modifier = Modifier.size(110.dp))
-            }
-            Text(viewModel.activeRestaurantName, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-            Text("ID: ELVORA-${viewModel.activeRestaurantId} • ${viewModel.activeRestaurantPlan} Plan", fontSize = 12.sp, color = ElvoraGrayText)
-          }
-        },
-        confirmButton = {
-          TextButton(onClick = { showQrDialog = false }) { Text("Done") }
-        }
-      )
     }
   }
 }

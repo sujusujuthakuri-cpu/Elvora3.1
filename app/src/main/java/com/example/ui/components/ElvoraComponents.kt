@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
-import com.example.data.CustomerOrderEntity
 import com.example.data.InventoryItemEntity
 import com.example.data.OrderEntity
 import com.example.data.ShiftClosingEntity
@@ -243,7 +242,6 @@ fun QuickActionBottomSheet(
   val actions = remember {
     listOf(
       QuickActionItem("CreateOrder", "Create New Order (Dine-in / POS)", "Select table, add dishes & send KOT", Icons.Default.AddShoppingCart, ElvoraPrimary),
-      QuickActionItem("QrMenuManager", "QR Menu & Self-Ordering", "Generate table QRs, customize & view QR orders", Icons.Default.QrCode2, ElvoraPrimary),
       QuickActionItem("SoundSettings", "Table & Order Notification Sounds", "Configure table chimes, volume & notification alerts", Icons.Default.NotificationsActive, ElvoraPrimary),
       QuickActionItem("QuickBilling", "Quick Billing & Counter POS", "Instant checkout & print receipt", Icons.Default.PointOfSale, ElvoraBlue),
       QuickActionItem("DeliveryOrder", "Delivery Order Dispatch", "Dispatch rider with delivery fee", Icons.Default.DeliveryDining, ElvoraPurple),
@@ -251,6 +249,8 @@ fun QuickActionBottomSheet(
       QuickActionItem("AddExpense", "Record Expense", "Log rent, utility, or staff expense", Icons.Default.MoneyOff, ElvoraPrimary),
       QuickActionItem("AddPurchase", "Record Purchase & Stock In", "Add supplier purchase & restock", Icons.Default.ShoppingBag, ElvoraYellow),
       QuickActionItem("Menu", "Customize Menu & Dish Photos", "Add dishes or pick gallery photo", Icons.Default.RestaurantMenu, ElvoraPrimary),
+      QuickActionItem("QrMenuHub", "QR Digital Menu & Ordering Hub", "Generate table QRs, PNG/PDF & live orders", Icons.Default.QrCode2, ElvoraPrimary),
+      QuickActionItem("CustomerMenuPreview", "Preview Customer Digital Menu", "Test mobile QR menu & ordering flow", Icons.Default.PhoneAndroid, ElvoraGold),
       QuickActionItem("Tables", "Customize Tables & Areas", "Edit table numbers, seats & zones", Icons.Default.TableRestaurant, ElvoraBlue),
       QuickActionItem("LowStock", "Smart Low-Stock Reorder", "View shortages & reorder items", Icons.Default.Warning, ElvoraPrimary),
       QuickActionItem("ShiftClosing", "Staff Shift Handover & Closing", "Count cash drawer & close shift", Icons.Default.LockClock, ElvoraGreen),
@@ -362,9 +362,10 @@ fun GlobalSearchDialog(
       "QuickBilling" to "Quick Billing & Receipt",
       "DeliveryOrder" to "Delivery Orders",
       "Orders" to "Order Management",
-      "QrMenuManager" to "QR Menu, Codes & Customer Orders",
       "Tables" to "Tables & Dining Areas",
       "Menu" to "Menu Customization & Dish Photos",
+      "QrMenuHub" to "QR Digital Menu & Code Generator",
+      "CustomerMenuPreview" to "Customer Digital Menu Preview",
       "Inventory" to "Inventory & Stock",
       "LowStock" to "Smart Low-Stock Alerts",
       "Recipes" to "Recipe Ingredient Tracking",
@@ -431,14 +432,11 @@ fun NotificationsDialog(
   lowStockItems: List<InventoryItemEntity>,
   delayedOrders: List<OrderEntity>,
   pendingShifts: List<ShiftClosingEntity>,
-  newQrOrders: List<CustomerOrderEntity> = emptyList(),
-  newQrOrderItemSummaries: Map<Long, String> = emptyMap(),
   activePosOrders: List<OrderEntity> = emptyList(),
   onDismiss: () -> Unit,
   onOpenLowStock: () -> Unit,
   onOpenKds: () -> Unit,
   onOpenShiftClosing: () -> Unit,
-  onOpenQrOrders: () -> Unit = {},
   onOpenOrders: () -> Unit = {}
 ) {
   AlertDialog(
@@ -462,31 +460,14 @@ fun NotificationsDialog(
         modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
-        if (lowStockItems.isEmpty() && delayedOrders.isEmpty() && pendingShifts.isEmpty() && newQrOrders.isEmpty() && activePosOrders.isEmpty()) {
+        if (
+          lowStockItems.isEmpty() &&
+          delayedOrders.isEmpty() &&
+          pendingShifts.isEmpty() &&
+          activePosOrders.isEmpty()
+        ) {
           Text("You are all caught up! No active alerts.", color = ElvoraGrayText, fontSize = 14.sp)
         } else {
-          newQrOrders.forEach { qrOrd ->
-            val itemsText = newQrOrderItemSummaries[qrOrd.id].orEmpty().ifBlank { "Tap to view ordered items" }
-            Card(
-              modifier = Modifier.fillMaxWidth().clickable { onOpenQrOrders() },
-              colors = CardDefaults.cardColors(containerColor = ElvoraGreen.copy(alpha = 0.12f)),
-              shape = RoundedCornerShape(10.dp)
-            ) {
-              Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Default.QrCode2, contentDescription = null, tint = ElvoraGreen, modifier = Modifier.padding(top = 2.dp))
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                  Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Surface(shape = RoundedCornerShape(5.dp), color = ElvoraCharcoal) {
-                      Text(qrOrd.tableNumber, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                    }
-                    Text("QR Order ${qrOrd.orderNumber}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = ElvoraGreen)
-                  }
-                  Text("Food: $itemsText", fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                  Text("Guest: ${qrOrd.customerName} • Tap to accept", fontSize = 11.sp, color = ElvoraGrayText)
-                }
-              }
-            }
-          }
           activePosOrders.forEach { order ->
             Card(
               modifier = Modifier.fillMaxWidth().clickable { onOpenOrders() },

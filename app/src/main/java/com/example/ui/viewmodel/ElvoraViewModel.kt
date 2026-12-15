@@ -2,8 +2,6 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.content.Context
-import android.media.AudioManager
-import android.media.ToneGenerator
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -20,29 +18,29 @@ import com.example.audio.SoundNotificationHistoryItem
 import com.example.audio.SoundSettingsPreferences
 import com.example.audio.SoundSettingsState
 import com.example.audio.ActiveOrderNotification
+import com.example.cloud.*
 import com.example.data.*
 import com.example.location.GoogleMapsLocationHelper
 import com.example.payment.*
-import com.example.server.ElvoraLocalMenuServer
-import com.example.server.LocalNetworkInfo
-import com.example.server.QrServerUrlHelper
+import com.example.qr.QrDesignStyle
+import com.example.qr.QrUrlValidator
 import com.example.ui.theme.AlvorazThemeManager
 import com.example.ui.theme.ThemeModeOption
 import com.example.util.PasswordHasher
+import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.security.SecureRandom
+import java.util.UUID
 
 @Immutable
 data class NotificationAlertsSummary(
   val lowStockItems: List<InventoryItemEntity> = emptyList(),
   val delayedOrders: List<OrderEntity> = emptyList(),
   val pendingShifts: List<ShiftClosingEntity> = emptyList(),
-  val newQrOrders: List<CustomerOrderEntity> = emptyList(),
-  val newQrOrderItemSummaries: Map<Long, String> = emptyMap(),
   val activePosOrders: List<OrderEntity> = emptyList(),
   val totalCount: Int = 0
 )
@@ -56,15 +54,6 @@ sealed class SaasAuthScreen {
   object Login : SaasAuthScreen()
   object SuperAdmin : SaasAuthScreen()
   object MainApp : SaasAuthScreen()
-  object CustomerMenu : SaasAuthScreen()
-}
-
-sealed class CustomerSubScreen {
-  object Menu : CustomerSubScreen()
-  object Cart : CustomerSubScreen()
-  object Checkout : CustomerSubScreen()
-  object Confirmation : CustomerSubScreen()
-  object Tracking : CustomerSubScreen()
 }
 
 sealed class ElvoraScreen {
@@ -76,7 +65,6 @@ sealed class ElvoraScreen {
   object Tables : ElvoraScreen()
   object Menu : ElvoraScreen()
   object Manage : ElvoraScreen()
-  object QrMenuManager : ElvoraScreen()
   object Finance : ElvoraScreen()
   object Inventory : ElvoraScreen()
   object LowStock : ElvoraScreen()
@@ -92,6 +80,8 @@ sealed class ElvoraScreen {
   object Support : ElvoraScreen()
   object Profile : ElvoraScreen()
   object Subscription : ElvoraScreen()
+  object QrMenuHub : ElvoraScreen()
+  object CustomerMenuPreview : ElvoraScreen()
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -110,77 +100,46 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   private val _activeOrderNotification = MutableStateFlow<ActiveOrderNotification?>(null)
   val activeOrderNotification: StateFlow<ActiveOrderNotification?> = _activeOrderNotification.asStateFlow()
 
-  private val _localNetworkInfo = MutableStateFlow(
-    LocalNetworkInfo(
-      ipAddress = null,
-      baseUrl = null,
-      isLanReachable = false,
-      interfaceLabel = "Starting server...",
-      hintMessage = "Starting local menu server..."
-    )
-  )
-  val localNetworkInfo: StateFlow<LocalNetworkInfo> = _localNetworkInfo.asStateFlow()
-
-  private val _localServerPort = MutableStateFlow(QrServerUrlHelper.DEFAULT_PORT)
-  val localServerPort: StateFlow<Int> = _localServerPort.asStateFlow()
-
-  private val _customServerBaseUrl = MutableStateFlow("")
-  val customServerBaseUrl: StateFlow<String> = _customServerBaseUrl.asStateFlow()
-
   private val db = ElvoraDatabase.getDatabase(application)
-  private val repository = ElvoraRepository(db.elvoraDao(), db.saasDao(), db.qrDao(), db.subscriptionDao(), db)
+  private val repository = ElvoraRepository(db.elvoraDao(), db.saasDao(), db.subscriptionDao(), db)
   private val bankVerifier = MachhapuchchhreBankVerifier()
-  private val localMenuServer = ElvoraLocalMenuServer(application, repository) { info, port ->
-    _localNetworkInfo.value = info
-    _localServerPort.value = port
-  }
+  private val cloudSyncRepository = ElvoraCloudSyncRepository(application)
+  private val qrSecureRandom = SecureRandom()
+
+  private val _firebaseGoogleUser = MutableStateFlow<FirebaseUser?>(FirebaseGoogleAuthHelper.currentUser(application))
+  val firebaseGoogleUser: StateFlow<FirebaseUser?> = _firebaseGoogleUser.asStateFlow()
+
+  private val _cloudSyncState = MutableStateFlow<CloudSyncUiState>(
+    if (FirebaseGoogleAuthHelper.currentUser(application) != null) CloudSyncUiState.Idle else CloudSyncUiState.NotSignedIn
+  )
+  val cloudSyncState: StateFlow<CloudSyncUiState> = _cloudSyncState.asStateFlow()
+
+  private val _cloudOrdersError = MutableStateFlow<String?>(null)
+  val cloudOrdersError: StateFlow<String?> = _cloudOrdersError.asStateFlow()
+
+  var qrPublicBaseUrl by mutableStateOf(loadValidatedQrBaseUrl())
+    private set
+  var activeRestaurantToken by mutableStateOf("elvora-1")
+    private set
+  var lastCloudSyncMillis by mutableStateOf(uiPrefs.getLong("last_cloud_sync_millis", 0L))
+    private set
+  var selectedQrTableNumberFilter by mutableStateOf<String?>(null)
+  var lastPreviewSubmittedOrderNumber by mutableStateOf<String?>(null)
+    private set
+  var lastPreviewSubmittedCloudId by mutableStateOf<String?>(null)
+    private set
 
   fun dismissActiveNotification() {
     _activeOrderNotification.value = null
   }
 
-  fun refreshServerNetwork() {
-    localMenuServer.refreshNetworkInfo()
-    val info = _localNetworkInfo.value
-    showMessage(
-      if (info.isLanReachable && info.baseUrl != null) {
-        "Live Scan Server ready: ${info.baseUrl}"
-      } else {
-        info.interfaceLabel
-      }
-    )
-  }
-
-  fun setCustomServerBaseUrl(url: String) {
-    _customServerBaseUrl.value = url.trim().trimEnd('/')
-    showMessage(
-      if (_customServerBaseUrl.value.isBlank()) {
-        "Switched back to automatic Wi-Fi/Hotspot IP."
-      } else {
-        "Custom QR scan server URL updated."
-      }
-    )
-  }
-
-  fun getEffectiveServerBaseUrl(): String? {
-    return _customServerBaseUrl.value.takeIf { it.isNotBlank() } ?: _localNetworkInfo.value.baseUrl
-  }
-
-  fun getScannableQrUrl(qr: RestaurantQrCodeEntity): String {
-    return QrServerUrlHelper.buildScannableUrl(
-      qr = qr,
-      serverBaseUrl = _localNetworkInfo.value.baseUrl,
-      customBaseUrl = _customServerBaseUrl.value
-    )
-  }
-
-  private var customerWatcherInitialized = false
-  private val knownCustomerOrderStatuses = mutableMapOf<Long, String>()
   private val announcedNewKeys = mutableSetOf<String>()
   private val announcedCompletedKeys = mutableSetOf<String>()
 
   private var posWatcherInitialized = false
   private val knownPosOrderStatuses = mutableMapOf<Long, String>()
+  private var cloudOrdersWatcherInitialized = false
+  private val knownCloudOrderIds = mutableSetOf<String>()
 
   private fun trimTrackingCachesIfNeeded() {
     if (announcedNewKeys.size > 500) {
@@ -192,10 +151,6 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       val keep = announcedCompletedKeys.toList().takeLast(250)
       announcedCompletedKeys.clear()
       announcedCompletedKeys.addAll(keep)
-    }
-    if (knownCustomerOrderStatuses.size > 500) {
-      val drop = knownCustomerOrderStatuses.keys.take(250)
-      drop.forEach { knownCustomerOrderStatuses.remove(it) }
     }
     if (knownPosOrderStatuses.size > 500) {
       val drop = knownPosOrderStatuses.keys.take(250)
@@ -219,32 +174,6 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     private set
   private var pendingAuthRedirect: SaasAuthScreen? = null
 
-  // Customer-Facing QR Menu State (initialized before init and flows)
-  var customerRestaurant by mutableStateOf<RestaurantTenantEntity?>(null)
-    private set
-  var customerQrCode by mutableStateOf<RestaurantQrCodeEntity?>(null)
-    private set
-  var customerQrSettings by mutableStateOf<QrOrderingSettingsEntity?>(null)
-    private set
-  var customerActiveSession by mutableStateOf<DiningSessionEntity?>(null)
-    private set
-  var customerSubView by mutableStateOf<CustomerSubScreen>(CustomerSubScreen.Menu)
-    private set
-  var customerCart by mutableStateOf<List<CustomerCartLine>>(emptyList())
-    private set
-  var customerPromoCode by mutableStateOf("")
-    private set
-  var customerDiscountAmount by mutableDoubleStateOf(0.0)
-    private set
-  var activeCustomerOrderId by mutableStateOf<Long?>(null)
-    private set
-  var isPlacingCustomerOrder by mutableStateOf(false)
-    private set
-  var customerOrderError by mutableStateOf<String?>(null)
-    private set
-  var lastPlacedCustomerOrder by mutableStateOf<CustomerOrderEntity?>(null)
-    private set
-
   var showLaunchSplash by mutableStateOf(true)
     private set
 
@@ -254,8 +183,6 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
 
   var saasAuthScreen by mutableStateOf<SaasAuthScreen>(SaasAuthScreen.Landing)
     private set
-
-  private var returnToMainAppFromCustomer by mutableStateOf(false)
 
   private var previousScreen by mutableStateOf<ElvoraScreen>(ElvoraScreen.Dashboard)
   var currentScreen by mutableStateOf<ElvoraScreen>(ElvoraScreen.Dashboard)
@@ -333,6 +260,7 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   // Theme & Visibility
   var isDarkMode by mutableStateOf(false)
     private set
+  var selectedQrDesignStyle by mutableStateOf(QrDesignStyle.ROYAL_GOLD)
   var isRevenueVisible by mutableStateOf(uiPrefs.getBoolean("revenue_visible", true))
     private set
   var isPasswordSet by mutableStateOf(true)
@@ -592,135 +520,102 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   private fun startRealTimeOrderSoundWatchers() {
-    // 1. Real-time Customer QR Orders watcher (instant detection on new QR orders & completions)
+    // Real-time POS / Kitchen Display Orders watcher
     viewModelScope.launch {
-      repository.allCustomerOrders.collect { list ->
-        if (!customerWatcherInitialized) {
-          customerWatcherInitialized = true
-          list.forEach { order ->
-            knownCustomerOrderStatuses[order.id] = order.status
-            announcedNewKeys.add("CUST_${order.id}")
-            order.posOrderId?.let { announcedNewKeys.add("POS_$it") }
-            if (order.status == "Completed") {
-              announcedCompletedKeys.add("CUST_${order.id}")
-              order.posOrderId?.let { announcedCompletedKeys.add("POS_$it") }
+      repository.allOrders
+        .catch { /* Keep launch scope resilient on transient DB errors */ }
+        .collect { list ->
+          if (!posWatcherInitialized) {
+            posWatcherInitialized = true
+            list.forEach { order ->
+              knownPosOrderStatuses[order.id] = order.status
+              announcedNewKeys.add("POS_${order.id}")
+              if (order.status == "Completed") {
+                announcedCompletedKeys.add("POS_${order.id}")
+              }
             }
+            return@collect
           }
-          return@collect
-        }
 
-        val ordered = list.sortedBy { it.createdAt }
-        for (order in ordered) {
-          val prevStatus = knownCustomerOrderStatuses[order.id]
-          if (prevStatus == null) {
-            knownCustomerOrderStatuses[order.id] = order.status
-            val isFreshOrder = order.createdAt >= (viewModelStartTime - 5000L)
-            if (isFreshOrder && announcedNewKeys.add("CUST_${order.id}")) {
-              order.posOrderId?.let { announcedNewKeys.add("POS_$it") }
-              if (order.restaurantId == activeRestaurantId || order.restaurantId == customerRestaurant?.id) {
-                var dbItems = repository.getCustomerOrderItemsOnce(order.id)
-                var retries = 0
-                while (dbItems.isEmpty() && retries < 5) {
-                  delay(80L)
-                  dbItems = repository.getCustomerOrderItemsOnce(order.id)
-                  retries++
+          val ordered = list.sortedBy { it.timestamp }
+          for (order in ordered) {
+            val prevStatus = knownPosOrderStatuses[order.id]
+            if (prevStatus == null) {
+              knownPosOrderStatuses[order.id] = order.status
+              val isFreshOrder = order.timestamp >= (viewModelStartTime - 5000L)
+              if (isFreshOrder && announcedNewKeys.add("POS_${order.id}")) {
+                if (order.restaurantId == activeRestaurantId) {
+                  val parsed = OrderNotificationFormatter.parseItemsSummary(order.itemsSummary)
+                  dispatchNewOrderAnnouncement(
+                    orderNumber = order.orderNumber,
+                    tableNumber = order.tableName,
+                    orderType = order.orderType,
+                    items = parsed
+                  )
                 }
-                val itemPairs = dbItems.map { it.quantity to it.itemName }
-                dispatchNewOrderAnnouncement(
-                  orderNumber = order.orderNumber,
-                  tableNumber = order.tableNumber,
-                  orderType = order.orderType,
-                  items = itemPairs
-                )
+              } else {
+                announcedNewKeys.add("POS_${order.id}")
+              }
+              if (order.status == "Completed") {
+                announcedCompletedKeys.add("POS_${order.id}")
+              }
+            } else if (prevStatus != "Completed" && order.status == "Completed") {
+              knownPosOrderStatuses[order.id] = order.status
+              if (announcedCompletedKeys.add("POS_${order.id}")) {
+                if (order.restaurantId == activeRestaurantId) {
+                  val parsed = OrderNotificationFormatter.parseItemsSummary(order.itemsSummary)
+                  dispatchOrderCompletedAnnouncement(
+                    orderNumber = order.orderNumber,
+                    tableNumber = order.tableName,
+                    orderType = order.orderType,
+                    items = parsed
+                  )
+                }
               }
             } else {
-              announcedNewKeys.add("CUST_${order.id}")
-              order.posOrderId?.let { announcedNewKeys.add("POS_$it") }
+              knownPosOrderStatuses[order.id] = order.status
             }
-            if (order.status == "Completed") {
-              announcedCompletedKeys.add("CUST_${order.id}")
-              order.posOrderId?.let { announcedCompletedKeys.add("POS_$it") }
-            }
-          } else if (prevStatus != "Completed" && order.status == "Completed") {
-            knownCustomerOrderStatuses[order.id] = order.status
-            if (announcedCompletedKeys.add("CUST_${order.id}")) {
-              order.posOrderId?.let { announcedCompletedKeys.add("POS_$it") }
-              if (order.restaurantId == activeRestaurantId || order.restaurantId == customerRestaurant?.id) {
-                val dbItems = repository.getCustomerOrderItemsOnce(order.id)
-                val itemPairs = dbItems.map { it.quantity to it.itemName }
-                dispatchOrderCompletedAnnouncement(
-                  orderNumber = order.orderNumber,
-                  tableNumber = order.tableNumber,
-                  orderType = order.orderType,
-                  items = itemPairs
-                )
-              }
-            }
-          } else {
-            knownCustomerOrderStatuses[order.id] = order.status
           }
+          trimTrackingCachesIfNeeded()
         }
-        trimTrackingCachesIfNeeded()
-      }
     }
 
-    // 2. Real-time POS / Kitchen Display Orders watcher (handles KDS & manual POS orders without repeating QR orders)
+    // Real-time Firestore QR Customer Orders watcher
     viewModelScope.launch {
-      repository.allOrders.collect { list ->
-        if (!posWatcherInitialized) {
-          posWatcherInitialized = true
-          list.forEach { order ->
-            knownPosOrderStatuses[order.id] = order.status
-            announcedNewKeys.add("POS_${order.id}")
-            if (order.status == "Completed") {
-              announcedCompletedKeys.add("POS_${order.id}")
+      cloudCustomerOrders
+        .collect { cloudOrders ->
+          runCatching {
+            if (!cloudOrdersWatcherInitialized) {
+              cloudOrdersWatcherInitialized = true
+              cloudOrders.forEach { knownCloudOrderIds.add(it.id) }
+              return@collect
             }
-          }
-          return@collect
-        }
-
-        val ordered = list.sortedBy { it.timestamp }
-        for (order in ordered) {
-          val prevStatus = knownPosOrderStatuses[order.id]
-          val isQrSyncedOrder = order.orderNumber.startsWith("QR-")
-          if (prevStatus == null) {
-            knownPosOrderStatuses[order.id] = order.status
-            val isFreshOrder = order.timestamp >= (viewModelStartTime - 5000L)
-            if (!isQrSyncedOrder && isFreshOrder && announcedNewKeys.add("POS_${order.id}")) {
-              if (order.restaurantId == activeRestaurantId) {
-                val parsed = OrderNotificationFormatter.parseItemsSummary(order.itemsSummary)
+            for (order in cloudOrders) {
+              if (knownCloudOrderIds.add(order.id) &&
+                order.status.equals("Pending", ignoreCase = true) &&
+                announcedNewKeys.add("CLOUD_${order.id}")
+              ) {
+                val parsed = if (order.itemsLines.isNotEmpty()) {
+                  OrderNotificationFormatter.parseItemsSummary(order.itemsLines.joinToString(", "))
+                } else {
+                  OrderNotificationFormatter.parseItemsSummary(order.itemsSummary)
+                }
                 dispatchNewOrderAnnouncement(
-                  orderNumber = order.orderNumber,
-                  tableNumber = order.tableName,
-                  orderType = order.orderType,
-                  items = parsed
-                )
-              }
-            } else {
-              announcedNewKeys.add("POS_${order.id}")
-            }
-            if (order.status == "Completed") {
-              announcedCompletedKeys.add("POS_${order.id}")
-            }
-          } else if (prevStatus != "Completed" && order.status == "Completed") {
-            knownPosOrderStatuses[order.id] = order.status
-            if (!isQrSyncedOrder && announcedCompletedKeys.add("POS_${order.id}")) {
-              if (order.restaurantId == activeRestaurantId) {
-                val parsed = OrderNotificationFormatter.parseItemsSummary(order.itemsSummary)
-                dispatchOrderCompletedAnnouncement(
-                  orderNumber = order.orderNumber,
-                  tableNumber = order.tableName,
+                  orderNumber = order.orderNumber.ifBlank { "QR" },
+                  tableNumber = order.tableName.ifBlank { order.tableNumber.ifBlank { "QR Menu" } },
                   orderType = order.orderType,
                   items = parsed
                 )
               }
             }
-          } else {
-            knownPosOrderStatuses[order.id] = order.status
+            if (knownCloudOrderIds.size > 500) {
+              val keep = knownCloudOrderIds.toList().takeLast(250)
+              knownCloudOrderIds.clear()
+              knownCloudOrderIds.addAll(keep)
+            }
+            trimTrackingCachesIfNeeded()
           }
         }
-        trimTrackingCachesIfNeeded()
-      }
     }
   }
 
@@ -733,12 +628,9 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     val settings = _soundSettings.value
     val displayTable = tableNumber.trim().ifBlank { orderType.ifBlank { "Counter" } }
     val summary = OrderNotificationFormatter.formatItemsForDisplay(items)
-    val isCustomerScreen = saasAuthScreen is SaasAuthScreen.CustomerMenu
-    val blockedByCustomerScreen = isCustomerScreen && !settings.announceCustomerScreen
 
     val statusLabel = when {
       !settings.soundSystemEnabled || !settings.newOrderSoundEnabled -> "Muted (Disabled)"
-      blockedByCustomerScreen -> "Muted (Customer Screen)"
       else -> {
         soundEngine.playNewOrderSound(
           tableNumber = displayTable,
@@ -790,12 +682,9 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     } else {
       OrderNotificationFormatter.formatItemsForDisplay(items)
     }
-    val isCustomerScreen = saasAuthScreen is SaasAuthScreen.CustomerMenu
-    val blockedByCustomerScreen = isCustomerScreen && !settings.announceCustomerScreen
 
     val statusLabel = when {
       !settings.soundSystemEnabled || !settings.completedOrderSoundEnabled -> "Muted (Disabled)"
-      blockedByCustomerScreen -> "Muted (Customer Screen)"
       else -> {
         soundEngine.playOrderCompletedSound(
           tableNumber = displayTable,
@@ -848,6 +737,37 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   val orders: StateFlow<List<OrderEntity>> =
     snapshotFlow { activeRestaurantId }
       .flatMapLatest { restId -> repository.getOrdersForRestaurant(restId) }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val qrCodes: StateFlow<List<QrCodeEntity>> =
+    snapshotFlow { activeRestaurantId }
+      .flatMapLatest { restId -> repository.getQrCodesForRestaurant(restId) }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val qrOrderLinks: StateFlow<List<QrOrderLinkEntity>> =
+    repository.allQrOrderLinks.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val cloudCustomerOrders: StateFlow<List<CloudCustomerOrder>> =
+    _firebaseGoogleUser
+      .flatMapLatest { user ->
+        if (user == null || user.uid.isBlank()) {
+          _cloudOrdersError.value = null
+          flowOf(emptyList())
+        } else {
+          cloudSyncRepository.observeCustomerOrdersForOwner(user.uid).map { res ->
+            res.fold(
+              onSuccess = { list ->
+                _cloudOrdersError.value = null
+                list
+              },
+              onFailure = { err ->
+                _cloudOrdersError.value = err.message ?: "Could not load live QR orders."
+                emptyList()
+              }
+            )
+          }
+        }
+      }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
   val inventory: StateFlow<List<InventoryItemEntity>> =
@@ -918,7 +838,6 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     ElvoraScreen.DeliveryOrder,
     ElvoraScreen.Orders -> ElvoraFeature.POS_BILLING
     ElvoraScreen.KDS -> ElvoraFeature.KDS
-    ElvoraScreen.QrMenuManager -> ElvoraFeature.QR_MENU_ORDERING
     ElvoraScreen.Tables -> ElvoraFeature.TABLES
     ElvoraScreen.Inventory,
     ElvoraScreen.LowStock -> ElvoraFeature.INVENTORY_BASIC
@@ -944,61 +863,13 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     snapshotFlow { activeRestaurantId }
       .flatMapLatest { restId -> repository.getInvoicesForRestaurant(restId) }
 
-  // QR Management & Customer Ordering Flows (multi-tenant scoped to activeRestaurantId)
-  val allAvailableQrCodes: StateFlow<List<RestaurantQrCodeEntity>> =
-    repository.allQrCodes.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
-
-  val qrCodes: StateFlow<List<RestaurantQrCodeEntity>> =
-    snapshotFlow { activeRestaurantId }
-      .flatMapLatest { restId -> repository.getQrCodesForRestaurant(restId) }
-      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
-
-  val qrDesign: StateFlow<QrDesignEntity> =
-    snapshotFlow { activeRestaurantId }
-      .flatMapLatest { restId ->
-        repository.getQrDesignFlow(restId).map { it ?: DemoDataProvider.demoQrDesign(restId, activeRestaurantName) }
-      }
-      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DemoDataProvider.demoQrDesign())
-
-  val qrSettings: StateFlow<QrOrderingSettingsEntity> =
-    snapshotFlow { activeRestaurantId }
-      .flatMapLatest { restId ->
-        repository.getQrSettingsFlow(restId).map { it ?: DemoDataProvider.demoQrSettings(restId) }
-      }
-      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DemoDataProvider.demoQrSettings())
-
-  val diningSessions: StateFlow<List<DiningSessionEntity>> =
-    snapshotFlow { activeRestaurantId }
-      .flatMapLatest { restId -> repository.getDiningSessionsForRestaurant(restId) }
-      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
-
-  val customerOrders: StateFlow<List<CustomerOrderEntity>> =
-    snapshotFlow { activeRestaurantId }
-      .flatMapLatest { restId -> repository.getCustomerOrdersForRestaurant(restId) }
-      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
-
-  val allCustomerOrderItems: StateFlow<List<CustomerOrderItemEntity>> =
-    repository.allCustomerOrderItems.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
-
-  val allOrderCustomizations: StateFlow<List<OrderCustomizationEntity>> =
-    repository.allOrderCustomizations.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
-
-  val qrScanLogs: StateFlow<List<QrScanLogEntity>> =
-    snapshotFlow { activeRestaurantId }
-      .flatMapLatest { restId -> repository.getScanLogsForRestaurant(restId) }
-      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
-
   val notificationSummary: StateFlow<NotificationAlertsSummary> =
     combine(
-      combine(inventory, orders, shiftClosings) { invList, orderList, shiftList ->
-        Triple(invList, orderList, shiftList)
-      },
-      combine(customerOrders, allCustomerOrderItems, snapshotFlow { notificationsEnabled }) { qrOrderList, qrItems, enabled ->
-        Triple(qrOrderList, qrItems, enabled)
-      }
-    ) { left, right ->
-      val (invList, orderList, shiftList) = left
-      val (qrOrderList, qrItems, enabled) = right
+      inventory,
+      orders,
+      shiftClosings,
+      snapshotFlow { notificationsEnabled }
+    ) { invList, orderList, shiftList, enabled ->
       val now = System.currentTimeMillis()
       val lowStock = invList.filter { it.currentStock <= it.minStock }
       val delayed = orderList.filter {
@@ -1006,31 +877,16 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
           ((now - it.timestamp) / 60000L) > 12L
       }
       val pending = shiftList.filter { it.status == "Submitted" }
-      val newQr = qrOrderList.filter { it.status == "Order Placed" }
-      val qrItemsGrouped = qrItems.groupBy { it.customerOrderId }
-      val qrItemSummaries = newQr.associate { qrOrd ->
-        val lines = qrItemsGrouped[qrOrd.id].orEmpty()
-        val text = if (lines.isEmpty()) {
-          "Tap to view ordered items"
-        } else {
-          lines.joinToString(", ") { "${it.quantity}x ${it.itemName}" }
-        }
-        qrOrd.id to text
-      }
-      val newQrNumbers = newQr.map { it.orderNumber }.toSet()
       val delayedIds = delayed.map { it.id }.toSet()
       val activePos = orderList.filter { ord ->
         (ord.status == "Active" || ord.status == "KOT" || ord.status == "Ready") &&
-          ord.orderNumber !in newQrNumbers &&
           ord.id !in delayedIds
       }
-      val total = if (enabled) lowStock.size + delayed.size + pending.size + newQr.size + activePos.size else 0
+      val total = if (enabled) lowStock.size + delayed.size + pending.size + activePos.size else 0
       NotificationAlertsSummary(
         lowStockItems = lowStock,
         delayedOrders = delayed,
         pendingShifts = pending,
-        newQrOrders = newQr,
-        newQrOrderItemSummaries = qrItemSummaries,
         activePosOrders = activePos,
         totalCount = total
       )
@@ -1039,35 +895,6 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       .distinctUntilChanged()
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), NotificationAlertsSummary())
 
-  val customerMenuItems: StateFlow<List<MenuItemEntity>> =
-    snapshotFlow { customerRestaurant?.id }
-      .flatMapLatest { restId ->
-        if (restId == null) flowOf(emptyList()) else repository.getMenuItemsForRestaurant(restId)
-      }
-      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
-
-  val customerTrackedOrder: StateFlow<CustomerOrderEntity?> =
-    snapshotFlow { activeCustomerOrderId }
-      .flatMapLatest { orderId ->
-        if (orderId == null) flowOf(null) else repository.getCustomerOrderFlow(orderId)
-      }
-      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
-
-  val customerTrackedOrderHistory: StateFlow<List<CustomerOrderStatusHistoryEntity>> =
-    snapshotFlow { activeCustomerOrderId }
-      .flatMapLatest { orderId ->
-        if (orderId == null) flowOf(emptyList()) else repository.getStatusHistoryFlow(orderId)
-      }
-      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
-
-  val customerSessionOrders: StateFlow<List<CustomerOrderEntity>> =
-    snapshotFlow { Pair(customerRestaurant?.id, customerQrCode?.tableNumber) }
-      .flatMapLatest { (restId, tblNum) ->
-        if (restId == null || tblNum == null) flowOf(emptyList())
-        else repository.getActiveCustomerOrdersForTable(restId, tblNum)
-      }
-      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
-
   init {
     val savedThemeName = uiPrefs.getString("theme_mode", ThemeModeOption.LIGHT.name)
     val savedMode = runCatching { ThemeModeOption.valueOf(savedThemeName ?: "LIGHT") }
@@ -1075,7 +902,6 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     AlvorazThemeManager.changeThemeMode(savedMode)
     isDarkMode = savedMode == ThemeModeOption.DARK
 
-    localMenuServer.start()
     soundEngine.updateSettings(_soundSettings.value)
     startRealTimeOrderSoundWatchers()
     val initialRestId = activeRestaurantId
@@ -1085,6 +911,7 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
           repository.getRestaurantById(initialRestId)
         }
         rest?.let { applyRestaurantToSession(it) }
+        ensureDefaultQrCodesForActiveRestaurantInternal()
       } catch (_: Exception) {
       }
     }
@@ -1092,261 +919,9 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
 
   override fun onCleared() {
     super.onCleared()
-    localMenuServer.stop()
     soundEngine.shutdown()
   }
 
-  fun openCustomerSubView(sub: CustomerSubScreen) {
-    customerOrderError = null
-    customerSubView = sub
-  }
-
-  fun scanQrAndOpenCustomerMenu(
-    urlOrToken: String,
-    fromOwnerPreview: Boolean = false,
-    onError: (String) -> Unit = {}
-  ) {
-    viewModelScope.launch {
-      when (val res = repository.resolveQrUrlOrTokens(urlOrToken)) {
-        is QrScanResolution.Success -> {
-          val previousRestId = customerRestaurant?.id
-          val previousTable = customerQrCode?.tableNumber
-          if (previousRestId != res.restaurant.id || previousTable != res.qrCode.tableNumber) {
-            customerCart = emptyList()
-            customerPromoCode = ""
-            customerDiscountAmount = 0.0
-          }
-          customerRestaurant = res.restaurant
-          customerQrCode = res.qrCode
-          customerQrSettings = res.settings
-          customerActiveSession = res.activeSession
-          customerOrderError = null
-          customerSubView = CustomerSubScreen.Menu
-          returnToMainAppFromCustomer = fromOwnerPreview
-          saasAuthScreen = SaasAuthScreen.CustomerMenu
-        }
-        is QrScanResolution.Disabled -> {
-          onError(res.message)
-          showMessage(res.message)
-        }
-        is QrScanResolution.NotFound -> {
-          onError(res.message)
-          showMessage(res.message)
-        }
-      }
-    }
-  }
-
-  fun previewCustomerMenuFromOwner(qr: RestaurantQrCodeEntity) {
-    scanQrAndOpenCustomerMenu(qr.qrUrl, fromOwnerPreview = true)
-  }
-
-  fun exitCustomerMenu() {
-    customerOrderError = null
-    saasAuthScreen = if (returnToMainAppFromCustomer) {
-      SaasAuthScreen.MainApp
-    } else {
-      SaasAuthScreen.Landing
-    }
-    returnToMainAppFromCustomer = false
-  }
-
-  fun addToCustomerCart(line: CustomerCartLine) {
-    customerCart = customerCart + line
-    showMessage("Added ${line.menuItem.name} to cart")
-  }
-
-  fun updateCustomerCartLine(updated: CustomerCartLine) {
-    customerCart = customerCart.map { if (it.cartLineId == updated.cartLineId) updated else it }
-    showMessage("Updated ${updated.menuItem.name} options")
-  }
-
-  fun incrementCartLine(cartLineId: String) {
-    customerCart = customerCart.map {
-      if (it.cartLineId == cartLineId) it.copy(quantity = it.quantity + 1) else it
-    }
-  }
-
-  fun decrementCartLine(cartLineId: String) {
-    customerCart = customerCart.mapNotNull {
-      if (it.cartLineId == cartLineId) {
-        if (it.quantity <= 1) null else it.copy(quantity = it.quantity - 1)
-      } else it
-    }
-  }
-
-  fun removeCartLine(cartLineId: String) {
-    customerCart = customerCart.filterNot { it.cartLineId == cartLineId }
-  }
-
-  fun applyCustomerPromoCode(code: String): Pair<Boolean, String> {
-    val clean = code.trim().uppercase()
-    val subtotal = customerCart.sumOf { it.lineTotal }
-    return when (clean) {
-      "ELVORA10" -> {
-        customerPromoCode = clean
-        customerDiscountAmount = (subtotal * 0.10).coerceAtLeast(0.0)
-        true to "10% discount applied!"
-      }
-      "WELCOME50" -> {
-        customerPromoCode = clean
-        customerDiscountAmount = 50.0.coerceAtMost(subtotal)
-        true to "Rs. 50 off applied!"
-      }
-      "" -> {
-        customerPromoCode = ""
-        customerDiscountAmount = 0.0
-        true to "Promo code cleared."
-      }
-      else -> false to "Invalid promo code. Try ELVORA10 or WELCOME50."
-    }
-  }
-
-  fun placeCustomerOrder(
-    customerName: String,
-    customerPhone: String,
-    specialInstructions: String,
-    paymentMethod: String,
-    submissionKey: String
-  ) {
-    if (isPlacingCustomerOrder) return
-    val rest = customerRestaurant ?: return
-    val qr = customerQrCode ?: return
-
-    isPlacingCustomerOrder = true
-    customerOrderError = null
-    val orderedCartSnapshot = customerCart.toList()
-
-    viewModelScope.launch {
-      try {
-        val result = repository.placeCustomerOrder(
-          restaurantId = rest.id,
-          qrCode = qr,
-          cartLines = orderedCartSnapshot,
-          customerName = customerName,
-          customerPhone = customerPhone,
-          orderSpecialInstructions = specialInstructions,
-          paymentMethod = paymentMethod,
-          discountAmount = customerDiscountAmount,
-          submissionKey = submissionKey
-        )
-        if (result.success && result.customerOrder != null) {
-          lastPlacedCustomerOrder = result.customerOrder
-          activeCustomerOrderId = result.customerOrder.id
-          customerCart = emptyList()
-          customerPromoCode = ""
-          customerDiscountAmount = 0.0
-          customerSubView = CustomerSubScreen.Confirmation
-          triggerOrderNotificationAlert(result.customerOrder, orderedCartSnapshot)
-        } else {
-          customerOrderError = result.message
-          showMessage(result.message)
-        }
-      } finally {
-        isPlacingCustomerOrder = false
-      }
-    }
-  }
-
-  private fun triggerOrderNotificationAlert(
-    order: CustomerOrderEntity,
-    orderedLines: List<CustomerCartLine>
-  ) {
-    val settings = customerQrSettings ?: qrSettings.value
-    if (settings.customerNotificationsEnabled && notificationsEnabled) {
-      val itemsSummary = orderedLines.joinToString(", ") { "${it.quantity}x ${it.menuItem.name}" }
-      showMessage("New Order ${order.orderNumber} (${order.tableNumber}): $itemsSummary")
-    }
-    // Chime sound, top banner with ELVORA logo, and push notification are dispatched
-    // automatically by startRealTimeOrderSoundWatchers() upon DB commit.
-  }
-
-  fun trackCustomerOrder(orderId: Long) {
-    activeCustomerOrderId = orderId
-    customerSubView = CustomerSubScreen.Tracking
-  }
-
-  fun startOrderMore() {
-    customerOrderError = null
-    customerSubView = CustomerSubScreen.Menu
-  }
-
-  // --- Owner QR Management Actions ---
-  fun generateQrForTable(table: TableEntity) {
-    viewModelScope.launch {
-      val qr = repository.generateQrForTable(activeRestaurantId, table, forceRegenerate = false)
-      showMessage("QR ready for ${qr.tableNumber} (${qr.tableLabel})")
-    }
-  }
-
-  fun generateAllTableQrs() {
-    viewModelScope.launch {
-      val count = repository.generateQrForAllTables(activeRestaurantId)
-      showMessage("Generated QR codes for all $count tables.")
-    }
-  }
-
-  fun generateTakeawayQr() {
-    viewModelScope.launch {
-      repository.generateSpecialQr(activeRestaurantId, "TAKEAWAY")
-      showMessage("Takeaway QR code generated.")
-    }
-  }
-
-  fun generateCounterQr() {
-    viewModelScope.launch {
-      repository.generateSpecialQr(activeRestaurantId, "COUNTER")
-      showMessage("Counter Order QR code generated.")
-    }
-  }
-
-  fun regenerateQrToken(qr: RestaurantQrCodeEntity) {
-    viewModelScope.launch {
-      repository.regenerateQrToken(qr)
-      showMessage("New secure QR token generated for ${qr.tableNumber}.")
-    }
-  }
-
-  fun toggleQrActive(qr: RestaurantQrCodeEntity) {
-    viewModelScope.launch {
-      repository.toggleQrActive(qr)
-      val state = if (!qr.isActive) "activated" else "deactivated"
-      showMessage("QR for ${qr.tableNumber} $state.")
-    }
-  }
-
-  fun saveQrDesign(design: QrDesignEntity) {
-    viewModelScope.launch {
-      repository.saveQrDesign(design.copy(restaurantId = activeRestaurantId))
-      showMessage("QR design template '${design.templateName}' saved.")
-    }
-  }
-
-  fun saveQrSettings(settings: QrOrderingSettingsEntity) {
-    viewModelScope.launch {
-      val scoped = settings.copy(restaurantId = activeRestaurantId)
-      repository.saveQrSettings(scoped)
-      taxRatePercent = scoped.taxRatePercent
-      if (customerRestaurant?.id == activeRestaurantId) {
-        customerQrSettings = scoped
-      }
-      showMessage("QR ordering settings saved.")
-    }
-  }
-
-  fun updateCustomerOrderStatus(order: CustomerOrderEntity, newStatus: String, note: String = "") {
-    viewModelScope.launch {
-      repository.updateCustomerOrderStatus(order, newStatus, updatedBy = currentUserName, note = note)
-      showMessage("${order.orderNumber} updated to $newStatus")
-    }
-  }
-
-  fun closeDiningSession(session: DiningSessionEntity) {
-    viewModelScope.launch {
-      repository.closeDiningSession(session)
-      showMessage("Session ${session.sessionCode} closed & table freed.")
-    }
-  }
 
   // Authentication & SaaS Onboarding
   fun login(emailOrPhone: String, password: String, onResult: (Boolean, String) -> Unit) {
@@ -1401,43 +976,82 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  fun loginWithGoogle(onResult: (Boolean, String) -> Unit) {
+  fun attemptSilentGoogleSignIn(context: Context) {
+    if (_firebaseGoogleUser.value != null) return
     viewModelScope.launch {
-      val googleEmail = "google.user@elvora.app"
-      var user = repository.getUserByEmail(googleEmail)
-      if (user == null) {
-        repository.insertUser(
-          TenantUserEntity(
-            fullName = "Google Account User",
-            email = googleEmail,
-            phone = "+9779800000000",
-            country = "Nepal",
-            passwordHash = PasswordHasher.hashPassword("google_oauth_secure"),
-            isVerified = true,
-            isSuperAdmin = false
-          )
-        )
-        user = repository.getUserByEmail(googleEmail)
+      val result = FirebaseGoogleAuthHelper.trySilentGoogleSignIn(context)
+      result.getOrNull()?.let { user ->
+        _firebaseGoogleUser.value = user
+        _cloudSyncState.value = CloudSyncUiState.Idle
+        cloudOrdersWatcherInitialized = false
+        knownCloudOrderIds.clear()
       }
-      if (user != null) {
-        isAuthenticated = true
-        currentUserId = user.id
-        currentUserName = user.fullName
-        currentUserEmail = user.email
-        currentUserPhone = user.phone
-        isSuperAdmin = user.isSuperAdmin
-        currentUserRole = "Restaurant Owner"
-        isPasswordSet = true
-        val userRest = repository.getRestaurantForOwner(user.id) ?: repository.getFirstRestaurant()
-        if (userRest != null) {
-          applyRestaurantToSession(userRest)
+    }
+  }
+
+  fun signInWithFirebaseGoogle(
+    context: Context,
+    navigateToDashboardOnSuccess: Boolean = true,
+    onResult: (Boolean, String) -> Unit = { _, _ -> }
+  ) {
+    viewModelScope.launch {
+      val result = FirebaseGoogleAuthHelper.signInInteractiveWithGoogle(context)
+      result.fold(
+        onSuccess = { firebaseUser ->
+          val googleEmail = firebaseUser.email?.trim()?.takeIf { it.isNotBlank() }
+            ?: "${firebaseUser.uid}@google.elvora"
+          val displayName = firebaseUser.displayName?.trim()?.takeIf { it.isNotBlank() }
+            ?: googleEmail.substringBefore("@")
+          var user = repository.getUserByEmail(googleEmail)
+          if (user == null) {
+            repository.insertUser(
+              TenantUserEntity(
+                fullName = displayName,
+                email = googleEmail,
+                phone = firebaseUser.phoneNumber ?: "+9779800000000",
+                country = "Nepal",
+                passwordHash = PasswordHasher.hashPassword(UUID.randomUUID().toString()),
+                isVerified = true,
+                isSuperAdmin = false
+              )
+            )
+            user = repository.getUserByEmail(googleEmail)
+          }
+          if (user != null) {
+            isAuthenticated = true
+            currentUserId = user.id
+            currentUserName = user.fullName
+            currentUserEmail = user.email
+            currentUserPhone = user.phone
+            isSuperAdmin = user.isSuperAdmin
+            currentUserRole = if (user.isSuperAdmin) "Owner / Super Admin" else "Restaurant Owner"
+            isPasswordSet = true
+            val userRest = repository.getRestaurantForOwner(user.id) ?: repository.getFirstRestaurant()
+            if (userRest != null) {
+              applyRestaurantToSession(userRest)
+            }
+            if (navigateToDashboardOnSuccess) {
+              currentScreen = ElvoraScreen.Dashboard
+              saasAuthScreen = SaasAuthScreen.MainApp
+            }
+          }
+          _firebaseGoogleUser.value = firebaseUser
+          _cloudSyncState.value = CloudSyncUiState.Idle
+          cloudOrdersWatcherInitialized = false
+          knownCloudOrderIds.clear()
+          ensureDefaultQrCodesForActiveRestaurantInternal()
+          syncCatalogAndQrsToCloudInternal(silentIfNoMenu = true)
+          onResult(true, "Connected Google account ($googleEmail)!")
+        },
+        onFailure = { err ->
+          val msg = if (err is androidx.credentials.exceptions.GetCredentialCancellationException) {
+            "Google Sign-In was cancelled. Please select a Google account to sync cloud menus and QR orders."
+          } else {
+            err.message ?: "Google Sign-In failed. Please try again."
+          }
+          onResult(false, msg)
         }
-        currentScreen = ElvoraScreen.Dashboard
-        saasAuthScreen = SaasAuthScreen.MainApp
-        onResult(true, "Signed in successfully with Google account!")
-      } else {
-        onResult(false, "Google Sign-In failed. Please try again.")
-      }
+      )
     }
   }
 
@@ -1486,6 +1100,104 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       isAuthenticated = false
       saasAuthScreen = SaasAuthScreen.EmailVerification
       onResult(true, "Verification OTP sent to $cleanEmail")
+    }
+  }
+
+  fun registerWithPhoneAndPassword(
+    phone: String,
+    password: String,
+    confirmPassword: String,
+    fullName: String = "",
+    onResult: (Boolean, String) -> Unit
+  ) {
+    val cleanPhone = phone.trim()
+    val phoneDigits = cleanPhone.filter { it.isDigit() }
+    if (phoneDigits.length !in 7..15) {
+      onResult(false, "Please enter a valid phone number (7–15 digits).")
+      return
+    }
+    if (password.length < 6) {
+      onResult(false, "Password must be at least 6 characters.")
+      return
+    }
+    if (password != confirmPassword) {
+      onResult(false, "Passwords do not match.")
+      return
+    }
+
+    viewModelScope.launch {
+      val existingPhone = repository.getUserByPhone(cleanPhone)
+      if (existingPhone != null) {
+        onResult(false, "An account with this phone number already exists. Please sign in.")
+        return@launch
+      }
+
+      val displayName = fullName.trim().ifBlank { "Owner ${phoneDigits.takeLast(4)}" }
+      val syntheticEmail = "phone_${phoneDigits}@elvora.local"
+      val hashedPassword = PasswordHasher.hashPassword(password)
+      val newUserId = repository.insertUser(
+        TenantUserEntity(
+          fullName = displayName,
+          email = syntheticEmail,
+          phone = cleanPhone,
+          country = "Nepal",
+          passwordHash = hashedPassword,
+          isVerified = true,
+          isSuperAdmin = false
+        )
+      )
+
+      val restName = if (fullName.isNotBlank()) "${displayName}'s Cafe" else "ELVORA Cafe"
+      val token = "elvora-${phoneDigits.takeLast(4)}-${(100..999).random()}"
+      val newRest = RestaurantTenantEntity(
+        ownerId = newUserId,
+        restaurantName = restName,
+        restaurantType = "Cafe",
+        phone = cleanPhone,
+        email = syntheticEmail,
+        city = "Kathmandu",
+        address = "Main Street",
+        currency = "NPR (Rs.)",
+        subscriptionPlan = SubscriptionPlanCatalog.PLAN_FREE_TRIAL,
+        subscriptionStatus = "Active",
+        restaurantToken = token,
+        coverImageUrl = "res:img_restaurant_cover"
+      )
+      val newRestId = repository.insertRestaurant(newRest)
+      val now = System.currentTimeMillis()
+      val fifteenDays = 15L * 24L * 60L * 60L * 1000L
+      repository.insertSubscription(
+        RestaurantSubscriptionEntity(
+          restaurantId = newRestId,
+          planName = SubscriptionPlanCatalog.PLAN_FREE_TRIAL,
+          status = "Free Trial",
+          startDateMillis = now,
+          expiryDateMillis = now + fifteenDays,
+          billingDurationMonths = 0,
+          priceNpr = 0.0,
+          autoRenew = false
+        )
+      )
+
+      pendingUserId = newUserId
+      pendingRestaurantId = newRestId
+      isAuthenticated = true
+      currentUserId = newUserId
+      currentUserName = displayName
+      currentUserEmail = syntheticEmail
+      currentUserPhone = cleanPhone
+      currentUserRole = "Restaurant Owner"
+      isSuperAdmin = false
+      isPasswordSet = true
+      showSetPasswordDialog = false
+      saveRememberedLoginEmail(cleanPhone, true)
+
+      val createdRestaurant = repository.getRestaurantById(newRestId) ?: newRest.copy(id = newRestId)
+      applyRestaurantToSession(createdRestaurant)
+
+      currentScreen = ElvoraScreen.Dashboard
+      saasAuthScreen = SaasAuthScreen.MainApp
+      onResult(true, "Account created! Welcome to ELVORA.")
     }
   }
 
@@ -1574,8 +1286,6 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
           autoRenew = false
         )
       )
-      repository.saveQrDesign(DemoDataProvider.demoQrDesign(newId, name.trim()))
-      repository.saveQrSettings(DemoDataProvider.demoQrSettings(newId))
       pendingRestaurantId = newId
       activeRestaurantId = newId
       activeRestaurantName = name.trim()
@@ -2085,8 +1795,8 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       onResult(false, "Invalid or expired reset verification code.")
       return
     }
-    if (newPassword.length < 8) {
-      onResult(false, "Password must be at least 8 characters.")
+    if (newPassword.length < 6) {
+      onResult(false, "Password must be at least 6 characters.")
       return
     }
     viewModelScope.launch {
@@ -2104,12 +1814,14 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun updateCurrentUserPassword(newPassword: String) {
-    if (newPassword.length < 8) {
-      showMessage("Password must be at least 8 characters.")
+    if (newPassword.length < 6) {
+      showMessage("Password must be at least 6 characters.")
       return
     }
     viewModelScope.launch {
-      val user = repository.getUserByEmail(currentUserEmail)
+      val user = (if (currentUserId > 0) repository.getUserById(currentUserId) else null)
+        ?: repository.getUserByEmail(currentUserEmail)
+        ?: repository.getUserByPhone(currentUserPhone)
       if (user != null) {
         repository.updateUser(user.copy(passwordHash = PasswordHasher.hashPassword(newPassword)))
       }
@@ -2122,11 +1834,14 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   fun updateProfile(name: String, email: String, phone: String, role: String) {
     viewModelScope.launch {
       val oldEmail = currentUserEmail
+      val oldPhone = currentUserPhone
       currentUserName = name.trim().ifBlank { currentUserName }
       currentUserEmail = email.trim().ifBlank { currentUserEmail }
       currentUserPhone = phone.trim().ifBlank { currentUserPhone }
       currentUserRole = role.trim().ifBlank { currentUserRole }
-      val user = repository.getUserByEmail(oldEmail)
+      val user = (if (currentUserId > 0) repository.getUserById(currentUserId) else null)
+        ?: repository.getUserByEmail(oldEmail)
+        ?: repository.getUserByPhone(oldPhone)
       if (user != null) {
         repository.updateUser(
           user.copy(
@@ -2206,12 +1921,7 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
           googleMapsUrl = finalMapsUrl
         )
         repository.updateRestaurant(updatedRest)
-        if (customerRestaurant?.id == activeRestaurantId) {
-          customerRestaurant = updatedRest
-        }
       }
-      val currentQrSettings = repository.getOrCreateQrSettings(activeRestaurantId)
-      repository.saveQrSettings(currentQrSettings.copy(taxRatePercent = taxRatePercent))
       showMessage("Settings, location & custom number saved.")
     }
   }
@@ -2236,8 +1946,14 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       customUrl = restaurant.googleMapsUrl
     )
     activeRestaurantPlan = restaurant.subscriptionPlan
+    activeRestaurantToken = restaurant.restaurantToken.ifBlank {
+      QrUrlValidator.sanitizeToken("${restaurant.restaurantName}-${restaurant.id}", "elvora-${restaurant.id}")
+    }
     currencyLabel = restaurant.currency
     currencySymbol = if (restaurant.currency.contains("USD", ignoreCase = true)) "$" else "Rs."
+    viewModelScope.launch {
+      ensureDefaultQrCodesForActiveRestaurantInternal()
+    }
   }
 
   fun toggleRestaurantStatus(restaurant: RestaurantTenantEntity) {
@@ -2259,6 +1975,14 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     currentUserId = 0L
     currentScreen = ElvoraScreen.Dashboard
     saasAuthScreen = SaasAuthScreen.Landing
+    cloudOrdersWatcherInitialized = false
+    knownCloudOrderIds.clear()
+    _cloudOrdersError.value = null
+    _firebaseGoogleUser.value = null
+    _cloudSyncState.value = CloudSyncUiState.NotSignedIn
+    viewModelScope.launch {
+      FirebaseGoogleAuthHelper.signOutSafely(getApplication())
+    }
     showMessage("Signed out of ELVORA.")
   }
 
@@ -2386,34 +2110,58 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
 
   fun updateOrderStatusWithRecipeDeduction(order: OrderEntity, newStatus: String) {
     viewModelScope.launch {
-      if (newStatus == "Completed" && order.status != "Completed") {
-        val currentRecipes = repository.allRecipes.first()
-        val currentInv = repository.allInventory.first().toMutableList()
-        currentRecipes.forEach { recipe ->
-          if (order.itemsSummary.contains(recipe.menuName, ignoreCase = true)) {
-            val invIndex = currentInv.indexOfFirst { it.itemName.equals(recipe.ingredientName, ignoreCase = true) }
-            if (invIndex >= 0) {
-              val invItem = currentInv[invIndex]
-              val newStock = (invItem.currentStock - recipe.quantity).toInt().coerceAtLeast(0)
-              val updatedInv = invItem.copy(currentStock = newStock)
-              currentInv[invIndex] = updatedInv
-              repository.updateInventory(updatedInv)
-            }
-          }
+      applyOrderStatusLocally(order, newStatus)
+      val link = repository.getOrderLinkByLocalId(order.id)
+      if (link != null && _firebaseGoogleUser.value != null) {
+        val cloudStatus = when (newStatus) {
+          "Active" -> "Accepted"
+          "KOT" -> "Preparing"
+          "Ready" -> "Ready"
+          "Completed" -> "Completed"
+          "Cancelled" -> "Cancelled"
+          else -> newStatus
         }
-        val currentTables = repository.getTablesForRestaurant(activeRestaurantId).first()
-        val linkedTable = currentTables.find {
-          order.tableName.contains(it.tableName, ignoreCase = true) ||
-            (it.tableNumber.isNotBlank() && order.tableName.contains(it.tableNumber, ignoreCase = true))
-        }
-        if (linkedTable != null && linkedTable.status == "Occupied") {
-          repository.updateTable(linkedTable.copy(status = "Available"))
-        }
+        cloudSyncRepository.updateCustomerOrderStatus(link.cloudOrderId, cloudStatus)
       }
-      repository.updateOrder(order.copy(status = newStatus))
-      repository.syncCustomerOrderFromPosOrder(order.id, newStatus)
       showMessage("Order ${order.orderNumber} marked as $newStatus.")
     }
+  }
+
+  private suspend fun applyOrderStatusLocally(order: OrderEntity, newStatus: String) {
+    if (newStatus == "Completed" && order.status != "Completed") {
+      val currentRecipes = repository.allRecipes.first()
+      val currentInv = repository.allInventory.first().toMutableList()
+      currentRecipes.forEach { recipe ->
+        if (order.itemsSummary.contains(recipe.menuName, ignoreCase = true)) {
+          val invIndex = currentInv.indexOfFirst { it.itemName.equals(recipe.ingredientName, ignoreCase = true) }
+          if (invIndex >= 0) {
+            val invItem = currentInv[invIndex]
+            val newStock = (invItem.currentStock - recipe.quantity).toInt().coerceAtLeast(0)
+            val updatedInv = invItem.copy(currentStock = newStock)
+            currentInv[invIndex] = updatedInv
+            repository.updateInventory(updatedInv)
+          }
+        }
+      }
+      val currentTables = repository.getTablesForRestaurant(activeRestaurantId).first()
+      val linkedTable = currentTables.find {
+        order.tableName.contains(it.tableName, ignoreCase = true) ||
+          (it.tableNumber.isNotBlank() && order.tableName.contains(it.tableNumber, ignoreCase = true))
+      }
+      if (linkedTable != null && linkedTable.status == "Occupied") {
+        repository.updateTable(linkedTable.copy(status = "Available"))
+      }
+    } else if (newStatus == "Cancelled" && order.status != "Cancelled") {
+      val currentTables = repository.getTablesForRestaurant(activeRestaurantId).first()
+      val linkedTable = currentTables.find {
+        order.tableName.contains(it.tableName, ignoreCase = true) ||
+          (it.tableNumber.isNotBlank() && order.tableName.contains(it.tableNumber, ignoreCase = true))
+      }
+      if (linkedTable != null && linkedTable.status == "Occupied") {
+        repository.updateTable(linkedTable.copy(status = "Available"))
+      }
+    }
+    repository.updateOrder(order.copy(status = newStatus))
   }
 
   fun recordWaste(
@@ -2450,7 +2198,7 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
 
   fun addTable(tableNumber: String, tableName: String, capacity: Int, area: String = "Main Hall") {
     viewModelScope.launch {
-      val id = repository.insertTable(
+      repository.insertTable(
         TableEntity(
           restaurantId = activeRestaurantId,
           tableNumber = tableNumber,
@@ -2459,7 +2207,7 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
           area = area
         )
       )
-      // Automatically prepare table QR record if desired or keep table ready for QR generation
+      ensureDefaultQrCodesForActiveRestaurantInternal()
       showMessage("Table $tableNumber added.")
     }
   }
@@ -2467,6 +2215,7 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   fun updateTable(table: TableEntity) {
     viewModelScope.launch {
       repository.updateTable(table)
+      ensureDefaultQrCodesForActiveRestaurantInternal()
       showMessage("Table ${table.tableNumber.ifBlank { table.tableName }} updated.")
     }
   }
@@ -2478,6 +2227,10 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   fun deleteTable(table: TableEntity) {
     viewModelScope.launch {
       repository.deleteTable(table)
+      val existingQrs = repository.getQrCodesForRestaurantOnce(activeRestaurantId)
+      existingQrs.filter { it.qrType == "TABLE" && it.tableId == table.id }.forEach {
+        repository.deleteQrCode(it)
+      }
       showMessage("Table removed.")
     }
   }
@@ -2659,10 +2412,6 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
           }
         }
 
-      repository.generateQrForAllTables(activeRestaurantId)
-      repository.generateSpecialQr(activeRestaurantId, "TAKEAWAY")
-      repository.generateSpecialQr(activeRestaurantId, "COUNTER")
-
       val existingInv = repository.allInventory.first().map { it.itemName.lowercase() }.toSet()
       DemoDataProvider.demoInventory().forEach { inv ->
         if (inv.itemName.lowercase() !in existingInv) {
@@ -2713,8 +2462,521 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       }
 
       if (showToast) {
-        showMessage("Demo dishes, QR codes, orders & records loaded!")
+        showMessage("Demo dishes, orders & records loaded!")
       }
+      ensureDefaultQrCodesForActiveRestaurantInternal()
+    }
+  }
+
+  // =====================================================================
+  // QR DIGITAL MENU, CLOUD SYNC & LIVE CUSTOMER ORDERING
+  // =====================================================================
+
+  private fun loadValidatedQrBaseUrl(): String {
+    val saved = uiPrefs.getString("qr_public_base_url", QrUrlValidator.DEFAULT_PUBLIC_MENU_BASE_URL)
+      ?: QrUrlValidator.DEFAULT_PUBLIC_MENU_BASE_URL
+    return QrUrlValidator.validatePublicMenuBaseUrl(saved)
+      .getOrDefault(QrUrlValidator.DEFAULT_PUBLIC_MENU_BASE_URL)
+  }
+
+  private fun generateHighEntropyQrToken(prefix: String): String {
+    val bytes = ByteArray(8)
+    qrSecureRandom.nextBytes(bytes)
+    val hex = bytes.joinToString("") { "%02x".format(it) }
+    return "${prefix}_$hex"
+  }
+
+  private suspend fun ensureActiveRestaurantToken(): RestaurantTenantEntity? {
+    val rest = repository.getRestaurantById(activeRestaurantId)
+      ?: repository.getFirstRestaurant()
+      ?: return null
+    val existingToken = rest.restaurantToken.trim()
+    val cleanToken = if (existingToken.length >= 2) {
+      QrUrlValidator.sanitizeToken(existingToken, "elvora-${rest.id}")
+    } else {
+      QrUrlValidator.sanitizeToken("${rest.restaurantName}-${rest.id}", "elvora-${rest.id}")
+    }
+    val finalRest = if (cleanToken != rest.restaurantToken) {
+      rest.copy(restaurantToken = cleanToken).also { repository.updateRestaurant(it) }
+    } else {
+      rest
+    }
+    activeRestaurantToken = finalRest.restaurantToken
+    return finalRest
+  }
+
+  fun ensureDefaultQrCodesForActiveRestaurant() {
+    viewModelScope.launch {
+      ensureDefaultQrCodesForActiveRestaurantInternal()
+    }
+  }
+
+  private suspend fun ensureDefaultQrCodesForActiveRestaurantInternal(): List<QrCodeEntity> {
+    val rest = ensureActiveRestaurantToken()
+    val restId = rest?.id ?: activeRestaurantId
+    val restToken = rest?.restaurantToken ?: QrUrlValidator.sanitizeToken(activeRestaurantToken, "elvora-$restId")
+    val safeBaseUrl = QrUrlValidator.validatePublicMenuBaseUrl(qrPublicBaseUrl)
+      .getOrDefault(QrUrlValidator.DEFAULT_PUBLIC_MENU_BASE_URL)
+
+    val existingQrs = repository.getQrCodesForRestaurantOnce(restId).toMutableList()
+    val tablesList = repository.getTablesForRestaurant(restId).first()
+    val now = System.currentTimeMillis()
+
+    // Ensure 1 Restaurant-Wide QR exists
+    val existingMain = existingQrs.firstOrNull { it.qrType == "RESTAURANT_MENU" }
+    if (existingMain == null) {
+      val token = generateHighEntropyQrToken("menu")
+      val url = QrUrlValidator.buildQrMenuUrl(safeBaseUrl, restToken, token, null)
+        .getOrElse { "$safeBaseUrl/?r=$restToken&q=$token" }
+      val newMain = QrCodeEntity(
+        restaurantId = restId,
+        qrToken = token,
+        qrType = "RESTAURANT_MENU",
+        tableId = 0L,
+        tableNumber = "",
+        tableName = "All Menu (Restaurant-Wide)",
+        area = "Entrance / Counter",
+        targetUrl = url,
+        isActive = true,
+        createdAtMillis = now,
+        updatedAtMillis = now
+      )
+      val id = repository.insertQrCode(newMain)
+      existingQrs.add(newMain.copy(id = id))
+    } else {
+      val expectedUrl = QrUrlValidator.buildQrMenuUrl(safeBaseUrl, restToken, existingMain.qrToken, null)
+        .getOrDefault(existingMain.targetUrl)
+      if (expectedUrl != existingMain.targetUrl) {
+        val updated = existingMain.copy(targetUrl = expectedUrl, updatedAtMillis = now)
+        repository.updateQrCode(updated)
+      }
+    }
+
+    // Ensure 1 QR per Table exists
+    tablesList.forEach { table ->
+      val tblNum = table.tableNumber.trim().ifBlank { "T-%02d".format(table.id) }
+      val existingTableQr = existingQrs.firstOrNull {
+        it.qrType == "TABLE" && (it.tableId == table.id || it.tableNumber.equals(tblNum, ignoreCase = true))
+      }
+      if (existingTableQr == null) {
+        val token = generateHighEntropyQrToken("tbl")
+        val url = QrUrlValidator.buildQrMenuUrl(safeBaseUrl, restToken, token, tblNum)
+          .getOrElse { "$safeBaseUrl/?r=$restToken&q=$token&t=$tblNum" }
+        val newTblQr = QrCodeEntity(
+          restaurantId = restId,
+          qrToken = token,
+          qrType = "TABLE",
+          tableId = table.id,
+          tableNumber = tblNum,
+          tableName = table.tableName.ifBlank { "Table $tblNum" },
+          area = table.area.ifBlank { "Main Hall" },
+          targetUrl = url,
+          isActive = true,
+          createdAtMillis = now,
+          updatedAtMillis = now
+        )
+        val id = repository.insertQrCode(newTblQr)
+        existingQrs.add(newTblQr.copy(id = id))
+      } else {
+        val expectedUrl = QrUrlValidator.buildQrMenuUrl(safeBaseUrl, restToken, existingTableQr.qrToken, tblNum)
+          .getOrDefault(existingTableQr.targetUrl)
+        val expectedName = table.tableName.ifBlank { "Table $tblNum" }
+        val expectedArea = table.area.ifBlank { "Main Hall" }
+        if (existingTableQr.targetUrl != expectedUrl ||
+          existingTableQr.tableNumber != tblNum ||
+          existingTableQr.tableName != expectedName ||
+          existingTableQr.area != expectedArea
+        ) {
+          repository.updateQrCode(
+            existingTableQr.copy(
+              tableId = table.id,
+              tableNumber = tblNum,
+              tableName = expectedName,
+              area = expectedArea,
+              targetUrl = expectedUrl,
+              updatedAtMillis = now
+            )
+          )
+        }
+      }
+    }
+
+    return repository.getQrCodesForRestaurantOnce(restId)
+  }
+
+  fun generateOrSyncAllTableQrs(syncToCloudIfSignedIn: Boolean = true) {
+    viewModelScope.launch {
+      val qrs = ensureDefaultQrCodesForActiveRestaurantInternal()
+      val tableCount = qrs.count { it.qrType == "TABLE" }
+      if (syncToCloudIfSignedIn && _firebaseGoogleUser.value != null) {
+        syncCatalogAndQrsToCloudInternal(silentIfNoMenu = false)
+      } else {
+        showMessage("Generated & validated public HTTPS QR codes ($tableCount tables + restaurant menu).")
+      }
+    }
+  }
+
+  fun regenerateQrCode(qr: QrCodeEntity) {
+    viewModelScope.launch {
+      val rest = ensureActiveRestaurantToken()
+      val restToken = rest?.restaurantToken ?: activeRestaurantToken
+      val newToken = generateHighEntropyQrToken(if (qr.qrType == "TABLE") "tbl" else "menu")
+      val tblParam = qr.tableNumber.takeIf { qr.qrType == "TABLE" && it.isNotBlank() }
+      val newUrl = QrUrlValidator.buildQrMenuUrl(qrPublicBaseUrl, restToken, newToken, tblParam)
+        .getOrElse {
+          showMessage(it.message ?: "Invalid public HTTPS URL.")
+          return@launch
+        }
+      val updated = qr.copy(
+        qrToken = newToken,
+        targetUrl = newUrl,
+        isActive = true,
+        updatedAtMillis = System.currentTimeMillis()
+      )
+      repository.updateQrCode(updated)
+      if (_firebaseGoogleUser.value != null) {
+        syncCatalogAndQrsToCloudInternal(silentIfNoMenu = true)
+      }
+      showMessage("Regenerated QR code for ${qr.tableName}. Old printed QR disabled.")
+    }
+  }
+
+  fun toggleQrCodeActive(qr: QrCodeEntity) {
+    viewModelScope.launch {
+      val updated = qr.copy(isActive = !qr.isActive, updatedAtMillis = System.currentTimeMillis())
+      repository.updateQrCode(updated)
+      if (_firebaseGoogleUser.value != null) {
+        val restToken = ensureActiveRestaurantToken()?.restaurantToken ?: activeRestaurantToken
+        val res = cloudSyncRepository.upsertQrCodeToCloud(restToken, updated)
+        if (res.isFailure) {
+          syncCatalogAndQrsToCloudInternal(silentIfNoMenu = true)
+        }
+      }
+      showMessage(if (updated.isActive) "${qr.tableName} QR activated." else "${qr.tableName} QR deactivated.")
+    }
+  }
+
+  fun updateQrPublicBaseUrl(rawUrl: String, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+    val validation = QrUrlValidator.validatePublicMenuBaseUrl(rawUrl)
+    validation.fold(
+      onSuccess = { validUrl ->
+        qrPublicBaseUrl = validUrl
+        uiPrefs.edit().putString("qr_public_base_url", validUrl).apply()
+        viewModelScope.launch {
+          ensureDefaultQrCodesForActiveRestaurantInternal()
+          if (_firebaseGoogleUser.value != null) {
+            syncCatalogAndQrsToCloudInternal(silentIfNoMenu = true)
+          }
+          val msg = "Public QR web menu URL set to $validUrl"
+          showMessage(msg)
+          onResult(true, msg)
+        }
+      },
+      onFailure = { err ->
+        val msg = err.message ?: "Invalid public HTTPS URL."
+        showMessage(msg)
+        onResult(false, msg)
+      }
+    )
+  }
+
+  fun resetQrPublicBaseUrlToDefault(onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+    updateQrPublicBaseUrl(QrUrlValidator.DEFAULT_PUBLIC_MENU_BASE_URL, onResult)
+  }
+
+  fun syncCatalogAndQrsToCloud(silentIfNoMenu: Boolean = false) {
+    viewModelScope.launch {
+      syncCatalogAndQrsToCloudInternal(silentIfNoMenu)
+    }
+  }
+
+  private suspend fun syncCatalogAndQrsToCloudInternal(silentIfNoMenu: Boolean) {
+    val user = _firebaseGoogleUser.value
+    if (user == null) {
+      _cloudSyncState.value = CloudSyncUiState.NotSignedIn
+      if (!silentIfNoMenu) {
+        showMessage("Connect Google Sign-In in the QR Hub to publish your menu & QRs to the cloud.")
+      }
+      return
+    }
+    _cloudSyncState.value = CloudSyncUiState.Syncing
+    val rest = ensureActiveRestaurantToken()
+    if (rest == null) {
+      val msg = "No active restaurant profile found."
+      _cloudSyncState.value = CloudSyncUiState.Error(msg)
+      if (!silentIfNoMenu) showMessage(msg)
+      return
+    }
+    val qrs = ensureDefaultQrCodesForActiveRestaurantInternal()
+    val tablesList = repository.getTablesForRestaurant(rest.id).first()
+    val menuList = repository.getMenuItemsForRestaurantOnce(rest.id)
+
+    val result = cloudSyncRepository.syncRestaurantCatalogAndQrs(
+      restaurant = rest,
+      restaurantToken = rest.restaurantToken,
+      currencySymbol = currencySymbol,
+      taxRatePercent = taxRatePercent,
+      publicBaseUrl = qrPublicBaseUrl,
+      tables = tablesList,
+      menuItems = menuList,
+      qrCodes = qrs
+    )
+    result.fold(
+      onSuccess = { summary ->
+        val now = System.currentTimeMillis()
+        lastCloudSyncMillis = now
+        uiPrefs.edit().putLong("last_cloud_sync_millis", now).apply()
+        _cloudSyncState.value = CloudSyncUiState.Synced(
+          syncedAtMillis = now,
+          itemCount = summary.syncedMenuItems,
+          qrCount = summary.syncedQrCodes
+        )
+        if (!silentIfNoMenu) {
+          showMessage("Synced ${summary.syncedMenuItems} dishes & ${summary.syncedQrCodes} QR codes to ELVORA Cloud!")
+        }
+      },
+      onFailure = { err ->
+        val msg = err.message ?: "Cloud sync failed."
+        _cloudSyncState.value = CloudSyncUiState.Error(msg)
+        if (!silentIfNoMenu) showMessage(msg)
+      }
+    )
+  }
+
+  fun moveMenuItemOrder(item: MenuItemEntity, moveUp: Boolean) {
+    viewModelScope.launch {
+      val allItems = repository.getMenuItemsForRestaurantOnce(activeRestaurantId).toMutableList()
+      if (allItems.size < 2) return@launch
+      val normalized = allItems.mapIndexed { idx, m ->
+        val order = idx + 1
+        if (m.sortOrder != order) m.copy(sortOrder = order) else m
+      }.toMutableList()
+      val idx = normalized.indexOfFirst { it.id == item.id }
+      if (idx == -1) return@launch
+      val targetIdx = if (moveUp) idx - 1 else idx + 1
+      if (targetIdx !in normalized.indices) return@launch
+
+      val a = normalized[idx]
+      val b = normalized[targetIdx]
+      val swappedA = a.copy(sortOrder = b.sortOrder)
+      val swappedB = b.copy(sortOrder = a.sortOrder)
+      normalized[idx] = swappedB
+      normalized[targetIdx] = swappedA
+
+      normalized.forEach { m -> repository.updateMenuItem(m) }
+      if (_firebaseGoogleUser.value != null && _cloudSyncState.value is CloudSyncUiState.Synced) {
+        syncCatalogAndQrsToCloudInternal(silentIfNoMenu = true)
+      }
+    }
+  }
+
+  fun acceptCloudQrOrder(cloudOrder: CloudCustomerOrder, prepMinutes: Int = 15) {
+    viewModelScope.launch {
+      val existingLink = repository.getOrderLinkByCloudId(cloudOrder.id)
+      val cleanPrep = prepMinutes.coerceIn(5, 120)
+      if (existingLink == null) {
+        val displayTable = cloudOrder.tableName.ifBlank { cloudOrder.tableNumber.ifBlank { "QR Counter" } }
+        val orderNumber = cloudOrder.orderNumber.ifBlank { "QR-${(1000..9999).random()}" }
+        val localOrder = OrderEntity(
+          restaurantId = activeRestaurantId,
+          orderNumber = orderNumber,
+          orderType = if (cloudOrder.orderType.equals("Takeaway", ignoreCase = true)) "Takeaway" else "Dine-in",
+          tableName = displayTable,
+          customerName = cloudOrder.customerName.ifBlank { "QR Guest" },
+          itemsSummary = cloudOrder.itemsSummary.ifBlank { cloudOrder.itemsLines.joinToString(", ") },
+          totalAmount = cloudOrder.grandTotal.coerceAtLeast(0.0),
+          discount = cloudOrder.discount.coerceAtLeast(0.0),
+          tax = cloudOrder.tax.coerceAtLeast(0.0),
+          status = "KOT",
+          paymentMethod = cloudOrder.paymentMethod.ifBlank { "Pay at Counter" },
+          prepDurationMinutes = cleanPrep
+        )
+        val localId = repository.insertOrder(localOrder)
+        repository.insertQrOrderLink(
+          QrOrderLinkEntity(
+            localOrderId = localId,
+            cloudOrderId = cloudOrder.id,
+            restaurantToken = cloudOrder.restaurantToken
+          )
+        )
+        repository.insertTransaction(
+          TransactionEntity(
+            type = "Sale",
+            title = "QR Order #$orderNumber Payment",
+            amount = localOrder.totalAmount,
+            paymentMethod = localOrder.paymentMethod
+          )
+        )
+        if (localOrder.orderType == "Dine-in") {
+          val currentTables = repository.getTablesForRestaurant(activeRestaurantId).first()
+          val linkedTable = currentTables.find {
+            displayTable.contains(it.tableName, ignoreCase = true) ||
+              (it.tableNumber.isNotBlank() && displayTable.contains(it.tableNumber, ignoreCase = true))
+          }
+          if (linkedTable != null) {
+            repository.updateTable(linkedTable.copy(status = "Occupied"))
+          }
+        }
+      }
+      val cloudRes = cloudSyncRepository.updateCustomerOrderStatus(
+        cloudOrderId = cloudOrder.id,
+        newStatus = "Accepted",
+        prepMinutes = cleanPrep
+      )
+      cloudRes.fold(
+        onSuccess = { showMessage("Order ${cloudOrder.orderNumber} accepted & sent to Kitchen (KDS)!") },
+        onFailure = { err -> showMessage(err.message ?: "Accepted locally; cloud status update failed.") }
+      )
+    }
+  }
+
+  fun rejectCloudQrOrder(cloudOrder: CloudCustomerOrder, reason: String) {
+    viewModelScope.launch {
+      val existingLink = repository.getOrderLinkByCloudId(cloudOrder.id)
+      if (existingLink != null) {
+        val localOrder = repository.getOrdersForRestaurant(activeRestaurantId).first()
+          .firstOrNull { it.id == existingLink.localOrderId }
+        if (localOrder != null) {
+          applyOrderStatusLocally(localOrder, "Cancelled")
+        }
+      }
+      val res = cloudSyncRepository.updateCustomerOrderStatus(
+        cloudOrderId = cloudOrder.id,
+        newStatus = "Rejected",
+        rejectionReason = reason.ifBlank { "Item currently unavailable" }
+      )
+      res.fold(
+        onSuccess = { showMessage("QR Order ${cloudOrder.orderNumber} rejected.") },
+        onFailure = { err -> showMessage(err.message ?: "Failed to reject cloud order.") }
+      )
+    }
+  }
+
+  fun advanceCloudQrOrderStatus(cloudOrder: CloudCustomerOrder, nextStatus: String) {
+    viewModelScope.launch {
+      val res = cloudSyncRepository.updateCustomerOrderStatus(
+        cloudOrderId = cloudOrder.id,
+        newStatus = nextStatus
+      )
+      val existingLink = repository.getOrderLinkByCloudId(cloudOrder.id)
+      if (existingLink != null) {
+        val localOrder = repository.getOrdersForRestaurant(activeRestaurantId).first()
+          .firstOrNull { it.id == existingLink.localOrderId }
+        if (localOrder != null) {
+          val localTarget = when (nextStatus) {
+            "Accepted" -> "Active"
+            "Preparing" -> "KOT"
+            "Ready" -> "Ready"
+            "Completed" -> "Completed"
+            "Rejected", "Cancelled" -> "Cancelled"
+            else -> nextStatus
+          }
+          applyOrderStatusLocally(localOrder, localTarget)
+        }
+      }
+      res.fold(
+        onSuccess = { showMessage("Order ${cloudOrder.orderNumber} marked as $nextStatus.") },
+        onFailure = { err -> showMessage(err.message ?: "Failed to update cloud order.") }
+      )
+    }
+  }
+
+  fun submitPreviewCustomerOrder(
+    tableNumber: String,
+    tableName: String,
+    orderType: String,
+    customerName: String,
+    customerPhone: String,
+    specialInstructions: String,
+    itemsLines: List<String>,
+    subtotal: Double,
+    discount: Double,
+    tax: Double,
+    grandTotal: Double,
+    paymentMethod: String,
+    qrToken: String = "IN_APP_PREVIEW",
+    onSubmitted: (orderNumber: String, cloudOrderId: String?) -> Unit
+  ) {
+    viewModelScope.launch {
+      val rest = ensureActiveRestaurantToken()
+      val orderNumber = "QR-${(1000..9999).random()}"
+      val itemsSummary = itemsLines.joinToString(", ") +
+        if (specialInstructions.isNotBlank()) " [Note: ${specialInstructions.trim()}]" else ""
+      val displayTable = if (orderType == "Takeaway") "Takeaway Counter" else tableName.ifBlank { tableNumber.ifBlank { "Counter" } }
+
+      val localOrder = OrderEntity(
+        restaurantId = activeRestaurantId,
+        orderNumber = orderNumber,
+        orderType = orderType,
+        tableName = displayTable,
+        customerName = customerName.trim().ifBlank { "QR Guest" },
+        itemsSummary = itemsSummary,
+        totalAmount = grandTotal.coerceAtLeast(0.0),
+        discount = discount.coerceAtLeast(0.0),
+        tax = tax.coerceAtLeast(0.0),
+        status = "Active",
+        paymentMethod = paymentMethod.ifBlank { "Pay at Counter" },
+        prepDurationMinutes = 15
+      )
+      val localOrderId = repository.insertOrder(localOrder)
+      repository.insertTransaction(
+        TransactionEntity(
+          type = "Sale",
+          title = "QR Preview Order #$orderNumber",
+          amount = localOrder.totalAmount,
+          paymentMethod = localOrder.paymentMethod
+        )
+      )
+      if (orderType == "Dine-in") {
+        val currentTables = repository.getTablesForRestaurant(activeRestaurantId).first()
+        val linkedTable = currentTables.find {
+          displayTable.contains(it.tableName, ignoreCase = true) ||
+            (it.tableNumber.isNotBlank() && displayTable.contains(it.tableNumber, ignoreCase = true))
+        }
+        if (linkedTable != null) {
+          repository.updateTable(linkedTable.copy(status = "Occupied"))
+        }
+      }
+
+      var cloudOrderId: String? = null
+      val ownerUid = _firebaseGoogleUser.value?.uid
+      if (!ownerUid.isNullOrBlank()) {
+        val cloudRes = cloudSyncRepository.submitCustomerOrderToCloud(
+          restaurantToken = rest?.restaurantToken ?: activeRestaurantToken,
+          ownerUid = ownerUid,
+          localRestaurantId = activeRestaurantId,
+          qrId = qrToken,
+          orderNumber = orderNumber,
+          tableNumber = tableNumber,
+          tableName = displayTable,
+          orderType = orderType,
+          customerName = customerName.trim(),
+          customerPhone = customerPhone.trim(),
+          specialInstructions = specialInstructions.trim(),
+          itemsSummary = itemsSummary,
+          itemsLines = itemsLines,
+          subtotal = subtotal,
+          discount = discount,
+          tax = tax,
+          grandTotal = grandTotal,
+          paymentMethod = paymentMethod,
+          source = "IN_APP_PREVIEW"
+        )
+        cloudRes.getOrNull()?.let { cId ->
+          cloudOrderId = cId
+          repository.insertQrOrderLink(
+            QrOrderLinkEntity(
+              localOrderId = localOrderId,
+              cloudOrderId = cId,
+              restaurantToken = rest?.restaurantToken ?: activeRestaurantToken
+            )
+          )
+        }
+      }
+      lastPreviewSubmittedOrderNumber = orderNumber
+      lastPreviewSubmittedCloudId = cloudOrderId
+      showMessage("Test order $orderNumber placed successfully!")
+      onSubmitted(orderNumber, cloudOrderId)
     }
   }
 }

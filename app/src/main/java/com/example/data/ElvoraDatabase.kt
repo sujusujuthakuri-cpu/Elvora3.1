@@ -25,32 +25,102 @@ import kotlinx.coroutines.launch
     StaffEntity::class,
     TenantUserEntity::class,
     RestaurantTenantEntity::class,
-    RestaurantQrCodeEntity::class,
-    QrDesignEntity::class,
-    QrOrderingSettingsEntity::class,
-    DiningSessionEntity::class,
-    CustomerOrderEntity::class,
-    CustomerOrderItemEntity::class,
-    OrderCustomizationEntity::class,
-    CustomerOrderStatusHistoryEntity::class,
-    QrScanLogEntity::class,
     SubscriptionPlanEntity::class,
     RestaurantSubscriptionEntity::class,
     SubscriptionPaymentEntity::class,
     SubscriptionInvoiceEntity::class,
-    PaymentAuditLogEntity::class
+    PaymentAuditLogEntity::class,
+    QrCodeEntity::class,
+    QrOrderLinkEntity::class
   ],
-  version = 11,
+  version = 16,
   exportSchema = false
 )
 abstract class ElvoraDatabase : RoomDatabase() {
   abstract fun elvoraDao(): ElvoraDao
   abstract fun saasDao(): SaasDao
-  abstract fun qrDao(): QrDao
   abstract fun subscriptionDao(): SubscriptionDao
 
   companion object {
     @Volatile private var INSTANCE: ElvoraDatabase? = null
+
+    private fun tableColumns(db: SupportSQLiteDatabase, tableName: String): Set<String> {
+      val cols = mutableSetOf<String>()
+      db.query("PRAGMA table_info(`$tableName`)").use { cursor ->
+        val nameIdx = cursor.getColumnIndex("name")
+        if (nameIdx >= 0) {
+          while (cursor.moveToNext()) {
+            cols.add(cursor.getString(nameIdx))
+          }
+        }
+      }
+      return cols
+    }
+
+    private fun ensureMenuItemsColumns(db: SupportSQLiteDatabase) {
+      val cols = tableColumns(db, "menu_items")
+      if (cols.isEmpty()) return
+      if ("originalPrice" !in cols) {
+        db.execSQL("ALTER TABLE menu_items ADD COLUMN originalPrice REAL NOT NULL DEFAULT 0.0")
+      }
+      if ("offerBadge" !in cols) {
+        db.execSQL("ALTER TABLE menu_items ADD COLUMN offerBadge TEXT NOT NULL DEFAULT ''")
+      }
+      if ("isCombo" !in cols) {
+        db.execSQL("ALTER TABLE menu_items ADD COLUMN isCombo INTEGER NOT NULL DEFAULT 0")
+      }
+      if ("sortOrder" !in cols) {
+        db.execSQL("ALTER TABLE menu_items ADD COLUMN sortOrder INTEGER NOT NULL DEFAULT 0")
+      }
+    }
+
+    private fun ensureQrSchemaExact(db: SupportSQLiteDatabase) {
+      val expectedQrCols = setOf(
+        "id", "restaurantId", "qrToken", "qrType", "tableId",
+        "tableNumber", "tableName", "area", "targetUrl",
+        "isActive", "createdAtMillis", "updatedAtMillis"
+      )
+      val currentQrCols = tableColumns(db, "qr_codes")
+      if (currentQrCols.isNotEmpty() && currentQrCols != expectedQrCols) {
+        db.execSQL("DROP TABLE IF EXISTS `qr_codes`")
+      }
+      db.execSQL(
+        """
+        CREATE TABLE IF NOT EXISTS `qr_codes` (
+          `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+          `restaurantId` INTEGER NOT NULL,
+          `qrToken` TEXT NOT NULL,
+          `qrType` TEXT NOT NULL,
+          `tableId` INTEGER NOT NULL,
+          `tableNumber` TEXT NOT NULL,
+          `tableName` TEXT NOT NULL,
+          `area` TEXT NOT NULL,
+          `targetUrl` TEXT NOT NULL,
+          `isActive` INTEGER NOT NULL,
+          `createdAtMillis` INTEGER NOT NULL,
+          `updatedAtMillis` INTEGER NOT NULL
+        )
+        """.trimIndent()
+      )
+      db.execSQL("CREATE INDEX IF NOT EXISTS `idx_qr_rest_active` ON `qr_codes` (`restaurantId`, `isActive`)")
+      db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `idx_qr_token` ON `qr_codes` (`qrToken`)")
+
+      val expectedLinkCols = setOf("localOrderId", "cloudOrderId", "restaurantToken")
+      val currentLinkCols = tableColumns(db, "qr_order_links")
+      if (currentLinkCols.isNotEmpty() && currentLinkCols != expectedLinkCols) {
+        db.execSQL("DROP TABLE IF EXISTS `qr_order_links`")
+      }
+      db.execSQL(
+        """
+        CREATE TABLE IF NOT EXISTS `qr_order_links` (
+          `localOrderId` INTEGER PRIMARY KEY NOT NULL,
+          `cloudOrderId` TEXT NOT NULL,
+          `restaurantToken` TEXT NOT NULL
+        )
+        """.trimIndent()
+      )
+      db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `idx_qr_order_cloud_id` ON `qr_order_links` (`cloudOrderId`)")
+    }
 
     private val MIGRATION_6_7 = object : Migration(6, 7) {
       override fun migrate(db: SupportSQLiteDatabase) {
@@ -127,20 +197,6 @@ abstract class ElvoraDatabase : RoomDatabase() {
           "CREATE INDEX IF NOT EXISTS `idx_tx_type_date` ON `transactions` (`type`, `date`)",
           "CREATE INDEX IF NOT EXISTS `idx_customers_name_phone` ON `customers` (`name`, `phone`)",
           "CREATE INDEX IF NOT EXISTS `idx_staff_name_role` ON `staff` (`name`, `role`)",
-          "CREATE INDEX IF NOT EXISTS `idx_qr_rest_active` ON `restaurant_qr_codes` (`restaurantId`, `isActive`)",
-          "CREATE INDEX IF NOT EXISTS `idx_qr_tokens` ON `restaurant_qr_codes` (`restaurantToken`, `tableToken`)",
-          "CREATE INDEX IF NOT EXISTS `idx_qr_table_token` ON `restaurant_qr_codes` (`tableToken`)",
-          "CREATE INDEX IF NOT EXISTS `idx_sessions_rest_tbl_status` ON `dining_sessions` (`restaurantId`, `tableNumber`, `status`, `startedAt`)",
-          "CREATE INDEX IF NOT EXISTS `idx_cust_orders_rest_created` ON `customer_orders` (`restaurantId`, `createdAt`)",
-          "CREATE INDEX IF NOT EXISTS `idx_cust_orders_session` ON `customer_orders` (`sessionId`, `createdAt`)",
-          "CREATE INDEX IF NOT EXISTS `idx_cust_orders_pos_id` ON `customer_orders` (`posOrderId`)",
-          "CREATE INDEX IF NOT EXISTS `idx_cust_orders_sub_key` ON `customer_orders` (`submissionKey`)",
-          "CREATE INDEX IF NOT EXISTS `idx_cust_orders_tbl_status` ON `customer_orders` (`restaurantId`, `tableNumber`, `status`)",
-          "CREATE INDEX IF NOT EXISTS `idx_cust_items_order_menu` ON `customer_order_items` (`customerOrderId`, `menuItemId`)",
-          "CREATE INDEX IF NOT EXISTS `idx_order_cust_item` ON `order_customizations` (`customerOrderItemId`)",
-          "CREATE INDEX IF NOT EXISTS `idx_cust_hist_order_ts` ON `customer_order_status_history` (`customerOrderId`, `timestamp`)",
-          "CREATE INDEX IF NOT EXISTS `idx_qr_scans_rest_ts` ON `qr_scan_logs` (`restaurantId`, `scannedAt`)",
-          "CREATE INDEX IF NOT EXISTS `idx_qr_scans_code` ON `qr_scan_logs` (`qrCodeId`)",
           "CREATE INDEX IF NOT EXISTS `idx_users_email` ON `tenant_users` (`email`)",
           "CREATE INDEX IF NOT EXISTS `idx_users_phone` ON `tenant_users` (`phone`)",
           "CREATE INDEX IF NOT EXISTS `idx_tenants_owner` ON `restaurant_tenants` (`ownerId`)",
@@ -161,6 +217,38 @@ abstract class ElvoraDatabase : RoomDatabase() {
       }
     }
 
+    val MIGRATION_11_12 = object : Migration(11, 12) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        ensureMenuItemsColumns(db)
+      }
+    }
+
+    val MIGRATION_12_13 = object : Migration(12, 13) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        ensureMenuItemsColumns(db)
+      }
+    }
+
+    val MIGRATION_13_14 = object : Migration(13, 14) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        ensureMenuItemsColumns(db)
+      }
+    }
+
+    val MIGRATION_14_15 = object : Migration(14, 15) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        ensureMenuItemsColumns(db)
+        ensureQrSchemaExact(db)
+      }
+    }
+
+    val MIGRATION_15_16 = object : Migration(15, 16) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        ensureMenuItemsColumns(db)
+        ensureQrSchemaExact(db)
+      }
+    }
+
     fun getDatabase(context: Context): ElvoraDatabase {
       return INSTANCE
         ?: synchronized(this) {
@@ -171,8 +259,20 @@ abstract class ElvoraDatabase : RoomDatabase() {
                 "elvora_database"
               )
               .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-              .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
-              .fallbackToDestructiveMigration()
+              .addMigrations(
+                MIGRATION_6_7,
+                MIGRATION_7_8,
+                MIGRATION_8_9,
+                MIGRATION_9_10,
+                MIGRATION_10_11,
+                MIGRATION_11_12,
+                MIGRATION_12_13,
+                MIGRATION_13_14,
+                MIGRATION_14_15,
+                MIGRATION_15_16
+              )
+              .fallbackToDestructiveMigration(dropAllTables = true)
+              .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
               .addCallback(ElvoraDatabaseCallback())
               .build()
           INSTANCE = instance
@@ -185,14 +285,16 @@ abstract class ElvoraDatabase : RoomDatabase() {
         super.onCreate(db)
         INSTANCE?.let { database ->
           CoroutineScope(Dispatchers.IO).launch {
-            populateSeedData(database.elvoraDao(), database.saasDao(), database.qrDao())
-            populateSubscriptionSeedData(database.subscriptionDao(), database.saasDao())
+            runCatching {
+              populateSeedData(database.elvoraDao(), database.saasDao())
+              populateSubscriptionSeedData(database.subscriptionDao(), database.saasDao())
+            }
           }
         }
       }
     }
 
-    suspend fun populateSeedData(dao: ElvoraDao, saasDao: SaasDao, qrDao: QrDao) {
+    suspend fun populateSeedData(dao: ElvoraDao, saasDao: SaasDao) {
       val ownerId = saasDao.insertUser(
         TenantUserEntity(
           fullName = "Bishwas Ayush",
@@ -247,13 +349,11 @@ abstract class ElvoraDatabase : RoomDatabase() {
       )
 
       val now = System.currentTimeMillis()
-      val r1Tables = DemoDataProvider.demoTables(rest1Id).map { t ->
-        val id = dao.insertTable(t)
-        t.copy(id = id)
+      DemoDataProvider.demoTables(rest1Id).forEach { t ->
+        dao.insertTable(t)
       }
-      val r2Tables = DemoDataProvider.demoTables(rest2Id).map { t ->
-        val id = dao.insertTable(t)
-        t.copy(id = id)
+      DemoDataProvider.demoTables(rest2Id).forEach { t ->
+        dao.insertTable(t)
       }
 
       DemoDataProvider.demoMenuItems().forEach { item ->
@@ -268,174 +368,6 @@ abstract class ElvoraDatabase : RoomDatabase() {
       DemoDataProvider.demoWasteRecords(now).forEach { dao.insertWasteRecord(it) }
       DemoDataProvider.demoCustomers().forEach { dao.insertCustomer(it) }
       DemoDataProvider.demoStaff().forEach { dao.insertStaff(it) }
-
-      // Seed QR Designs & Settings for both restaurants
-      qrDao.insertOrUpdateQrDesign(DemoDataProvider.demoQrDesign(rest1Id, "ELVORA Fine Dining & Bar"))
-      qrDao.insertOrUpdateQrDesign(DemoDataProvider.demoQrDesign(rest2Id, "ELVORA Lakeside Cafe").copy(templateName = "Cafe Style", borderColorHex = "#065F46"))
-      qrDao.insertOrUpdateQrSettings(DemoDataProvider.demoQrSettings(rest1Id))
-      qrDao.insertOrUpdateQrSettings(DemoDataProvider.demoQrSettings(rest2Id))
-
-      // Seed QR Codes for all tables + Takeaway + Counter for Restaurant 1
-      r1Tables.forEach { t ->
-        val tNum = t.tableNumber.ifBlank { "T-%02d".format(t.id) }
-        val tableToken = "tbl-${tNum.lowercase()}-k8m2"
-        qrDao.insertQrCode(
-          RestaurantQrCodeEntity(
-            restaurantId = rest1Id,
-            tableId = t.id,
-            tableNumber = tNum,
-            tableLabel = t.tableName,
-            qrType = "TABLE",
-            restaurantToken = rest1Token,
-            tableToken = tableToken,
-            qrUrl = "https://elvora.com/menu/$rest1Token/$tableToken",
-            isActive = true,
-            scanCount = if (tNum == "T-01") 14 else if (tNum == "T-02") 9 else 3
-          )
-        )
-      }
-      qrDao.insertQrCode(
-        RestaurantQrCodeEntity(
-          restaurantId = rest1Id,
-          tableId = null,
-          tableNumber = "TAKEAWAY",
-          tableLabel = "Takeaway Pickup",
-          qrType = "TAKEAWAY",
-          restaurantToken = rest1Token,
-          tableToken = "takeaway-ktm01",
-          qrUrl = "https://elvora.com/menu/$rest1Token/takeaway-ktm01",
-          isActive = true,
-          scanCount = 7
-        )
-      )
-      qrDao.insertQrCode(
-        RestaurantQrCodeEntity(
-          restaurantId = rest1Id,
-          tableId = null,
-          tableNumber = "COUNTER",
-          tableLabel = "Counter Self-Order",
-          qrType = "COUNTER",
-          restaurantToken = rest1Token,
-          tableToken = "counter-ktm01",
-          qrUrl = "https://elvora.com/menu/$rest1Token/counter-ktm01",
-          isActive = true,
-          scanCount = 5
-        )
-      )
-      // Seed 1 QR for Restaurant 2 so multi-tenant testing works out of box
-      r2Tables.firstOrNull()?.let { t ->
-        val tableToken = "tbl-${t.tableNumber.lowercase()}-p9r1"
-        qrDao.insertQrCode(
-          RestaurantQrCodeEntity(
-            restaurantId = rest2Id,
-            tableId = t.id,
-            tableNumber = t.tableNumber,
-            tableLabel = t.tableName,
-            qrType = "TABLE",
-            restaurantToken = rest2Token,
-            tableToken = tableToken,
-            qrUrl = "https://elvora.com/menu/$rest2Token/$tableToken",
-            isActive = true
-          )
-        )
-      }
-
-      // Seed 1 demo customer QR order & dining session for immediate live tracking & analytics preview
-      val sessionId = qrDao.insertDiningSession(
-        DiningSessionEntity(
-          sessionCode = "SES-1001",
-          restaurantId = rest1Id,
-          tableId = r1Tables.getOrNull(1)?.id,
-          tableNumber = "T-02",
-          qrType = "TABLE",
-          qrToken = "tbl-t-02-k8m2",
-          guestName = "Sita Sharma",
-          status = "Active",
-          totalOrdersCount = 1,
-          totalAmount = 1242.6
-        )
-      )
-      val posOrderId = dao.insertOrder(
-        OrderEntity(
-          restaurantId = rest1Id,
-          orderNumber = "QR-2001",
-          orderType = "Dine-in",
-          tableName = "T-02 • Table 2",
-          customerName = "Sita Sharma",
-          itemsSummary = "2x Chicken MoMo (Steam) [Spicy], 1x Iced Caramel Latte [Large]",
-          totalAmount = 1045.8,
-          tax = 109.2,
-          status = "KOT",
-          paymentMethod = "Pay at Table",
-          timestamp = now - 7L * 60_000L,
-          prepDurationMinutes = 12
-        )
-      )
-      val custOrderId = qrDao.insertCustomerOrder(
-        CustomerOrderEntity(
-          orderNumber = "QR-2001",
-          submissionKey = "seed-qr-2001",
-          restaurantId = rest1Id,
-          sessionId = sessionId,
-          posOrderId = posOrderId,
-          tableId = r1Tables.getOrNull(1)?.id,
-          tableNumber = "T-02",
-          orderType = "Dine-in",
-          customerName = "Sita Sharma",
-          specialInstructions = "Serve hot with extra tomato achar",
-          subtotal = 840.0,
-          taxAmount = 109.2,
-          discountAmount = 0.0,
-          serviceChargeAmount = 84.0,
-          grandTotal = 1033.2,
-          paymentMethod = "Pay at Table",
-          paymentStatus = "Unpaid",
-          status = "Preparing",
-          createdAt = now - 7L * 60_000L,
-          updatedAt = now - 4L * 60_000L
-        )
-      )
-      val item1Id = qrDao.insertCustomerOrderItem(
-        CustomerOrderItemEntity(
-          customerOrderId = custOrderId,
-          menuItemId = 1L,
-          itemName = "Chicken MoMo (Steam)",
-          basePrice = 280.0,
-          customizationExtraPrice = 0.0,
-          unitTotalPrice = 280.0,
-          quantity = 2,
-          lineTotal = 560.0
-        )
-      )
-      qrDao.insertOrderCustomization(
-        OrderCustomizationEntity(customerOrderItemId = item1Id, optionGroup = "Spice Level", optionName = "Spicy", extraPrice = 0.0)
-      )
-      val item2Id = qrDao.insertCustomerOrderItem(
-        CustomerOrderItemEntity(
-          customerOrderId = custOrderId,
-          menuItemId = 9L,
-          itemName = "Iced Caramel Latte",
-          basePrice = 220.0,
-          customizationExtraPrice = 60.0,
-          unitTotalPrice = 280.0,
-          quantity = 1,
-          lineTotal = 280.0
-        )
-      )
-      qrDao.insertOrderCustomization(
-        OrderCustomizationEntity(customerOrderItemId = item2Id, optionGroup = "Size", optionName = "Large (16 oz)", extraPrice = 60.0)
-      )
-      qrDao.insertStatusHistory(
-        CustomerOrderStatusHistoryEntity(customerOrderId = custOrderId, status = "Order Placed", note = "Placed via Table T-02 QR", updatedBy = "Guest", timestamp = now - 7L * 60_000L)
-      )
-      qrDao.insertStatusHistory(
-        CustomerOrderStatusHistoryEntity(customerOrderId = custOrderId, status = "Order Accepted", note = "Accepted by Cashier", updatedBy = "Staff", timestamp = now - 6L * 60_000L)
-      )
-      qrDao.insertStatusHistory(
-        CustomerOrderStatusHistoryEntity(customerOrderId = custOrderId, status = "Preparing", note = "Sent to Kitchen Display", updatedBy = "Kitchen", timestamp = now - 4L * 60_000L)
-      )
-      qrDao.insertScanLog(QrScanLogEntity(restaurantId = rest1Id, qrCodeId = 1L, tableNumber = "T-01", qrType = "TABLE", scannedAt = now - 25L * 60_000L))
-      qrDao.insertScanLog(QrScanLogEntity(restaurantId = rest1Id, qrCodeId = 2L, tableNumber = "T-02", qrType = "TABLE", scannedAt = now - 8L * 60_000L))
     }
 
     suspend fun populateSubscriptionSeedData(subDao: SubscriptionDao, saasDao: SaasDao) {
@@ -446,8 +378,8 @@ abstract class ElvoraDatabase : RoomDatabase() {
             planName = "Standard",
             billingDurationMonths = 6,
             priceNpr = 6580.0,
-            description = "Essential POS, QR Digital Menu, Inventory & KDS",
-            featuresList = "POS, QR Digital Menu, Inventory Management, KDS, Tables, Staff, Basic Reports",
+            description = "Essential POS, Table Management, Inventory & KDS",
+            featuresList = "POS, Table Management, Inventory Management, KDS, Staff, Basic Reports",
             isActive = true
           )
         )
@@ -457,7 +389,7 @@ abstract class ElvoraDatabase : RoomDatabase() {
             billingDurationMonths = 12,
             priceNpr = 11999.0,
             description = "Complete Standard Suite for 1 Year (Save 25%)",
-            featuresList = "POS, QR Digital Menu, Inventory Management, KDS, Tables, Staff, Basic Reports",
+            featuresList = "POS, Table Management, Inventory Management, KDS, Staff, Basic Reports",
             isActive = true
           )
         )

@@ -48,8 +48,6 @@ fun LandingScreen(
   onRegisterClick: () -> Unit,
   onLoginClick: () -> Unit,
   onDemoClick: () -> Unit = {},
-  onScanQrClick: () -> Unit = {},
-  onOpenTableMenu: (String) -> Unit = {},
   onSelectPlanClick: (String) -> Unit = {},
   onSuperAdminClick: () -> Unit = {}
 ) {
@@ -206,7 +204,7 @@ fun LandingScreen(
 
             Surface(shape = RoundedCornerShape(20.dp), color = ElvoraForest.copy(alpha = 0.35f)) {
               Text(
-                "🍽️ Complete Restaurant Management & QR Ordering SaaS",
+                "🍽️ Complete Restaurant & Cafe Management SaaS",
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 color = ElvoraGold,
                 fontSize = 11.sp,
@@ -224,7 +222,7 @@ fun LandingScreen(
             )
 
             Text(
-              "The all-in-one luxury hospitality SaaS platform: POS, Live KDS, QR Digital Menus, Table Ordering, Real-Time Inventory, Shift Handover, and Nepal Gateways.",
+              "The all-in-one luxury hospitality SaaS platform: POS, Live KDS, Table & Floor Control, Real-Time Inventory, Shift Handover, and Nepal Gateways.",
               color = Color.LightGray,
               fontSize = 13.sp,
               textAlign = TextAlign.Center,
@@ -298,66 +296,6 @@ fun LandingScreen(
               Text("Get Started Free (15-Day Free Trial)", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
             }
 
-            // Customer QR Menu Actions (1-Tap direct table open & camera scanner)
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-              Button(
-                onClick = { onOpenTableMenu("T-01") },
-                modifier = Modifier.weight(1f).height(48.dp).testTag("direct_open_customer_menu"),
-                colors = ButtonDefaults.buttonColors(containerColor = ElvoraTerracotta),
-                shape = RoundedCornerShape(12.dp)
-              ) {
-                Icon(Icons.Default.RestaurantMenu, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Open Table 1 Menu", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White, maxLines = 1)
-              }
-
-              Button(
-                onClick = onScanQrClick,
-                modifier = Modifier.weight(1f).height(48.dp).testTag("scan_table_qr_button"),
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.16f)),
-                shape = RoundedCornerShape(12.dp)
-              ) {
-                Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Scan Table QR", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White, maxLines = 1)
-              }
-            }
-
-            // Quick Table Selector Chips on Front Page
-            Surface(
-              shape = RoundedCornerShape(12.dp),
-              color = Color.White.copy(alpha = 0.08f),
-              modifier = Modifier.fillMaxWidth()
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp).fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-              ) {
-                Text("Instant Table Menu:", color = ElvoraGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                listOf("T-01" to "Table 1", "T-02" to "Table 2", "T-03" to "Table 3", "TAK-01" to "Takeaway").forEach { (code, label) ->
-                  Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = Color.White.copy(alpha = 0.14f),
-                    modifier = Modifier
-                      .clickable { onOpenTableMenu(code) }
-                      .testTag("landing_quick_table_$code")
-                  ) {
-                    Text(
-                      label,
-                      color = Color.White,
-                      fontSize = 10.sp,
-                      fontWeight = FontWeight.Bold,
-                      modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                    )
-                  }
-                }
-              }
-            }
-
             TextButton(onClick = onSuperAdminClick) {
               Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = ElvoraGold, modifier = Modifier.size(16.dp))
               Spacer(modifier = Modifier.width(6.dp))
@@ -403,7 +341,7 @@ fun LandingScreen(
           subtitle = "Available to every new restaurant registration. Single-use trial.",
           features = listOf(
             "Full POS Billing & Live KDS",
-            "Unlimited Table QR Menus & Mobile Orders",
+            "Table, Takeaway & Delivery Orders",
             "Live Ingredient Deductions & Inventory",
             "Shift Handover Cash Balancing",
             "Your data is never deleted after expiry"
@@ -427,7 +365,7 @@ fun LandingScreen(
           subtitle = "Ideal for established cafes, restaurants and bars.",
           features = listOf(
             "Complete POS, Tables & Quick Billing",
-            "Unlimited QR Table Digital Menus",
+            "Full Menu & Category Customization",
             "Automatic Recipe & Stock Deductions",
             "Kitchen Display System (KDS)",
             "Staff Shift Handover & Security",
@@ -522,11 +460,6 @@ fun LandingScreen(
 
       item {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-          FeatureCard(
-            "Contactless QR Menu & Table Self-Ordering",
-            "Guests scan table QR codes, explore photo-rich categories, customize spices/options, and order without app download.",
-            Icons.Default.QrCode2
-          )
           FeatureCard(
             "High-Speed POS & Quick Billing",
             "Lightning fast dine-in, takeaway, and delivery orders with automated split checks, KOT generation, and discounts.",

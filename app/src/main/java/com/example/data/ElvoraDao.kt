@@ -15,13 +15,33 @@ interface ElvoraDao {
   @Delete suspend fun deleteTable(table: TableEntity)
 
   // Menu Items
-  @Query("SELECT * FROM menu_items") fun getAllMenuItems(): Flow<List<MenuItemEntity>>
-  @Query("SELECT * FROM menu_items WHERE restaurantId = :restaurantId") fun getMenuItemsForRestaurant(restaurantId: Long): Flow<List<MenuItemEntity>>
-  @Query("SELECT * FROM menu_items WHERE restaurantId = :restaurantId") suspend fun getMenuItemsForRestaurantOnce(restaurantId: Long): List<MenuItemEntity>
+  @Query("SELECT * FROM menu_items ORDER BY sortOrder ASC, id ASC") fun getAllMenuItems(): Flow<List<MenuItemEntity>>
+  @Query("SELECT * FROM menu_items WHERE restaurantId = :restaurantId ORDER BY sortOrder ASC, id ASC") fun getMenuItemsForRestaurant(restaurantId: Long): Flow<List<MenuItemEntity>>
+  @Query("SELECT * FROM menu_items WHERE restaurantId = :restaurantId ORDER BY sortOrder ASC, id ASC") suspend fun getMenuItemsForRestaurantOnce(restaurantId: Long): List<MenuItemEntity>
   @Query("SELECT * FROM menu_items WHERE id = :id AND restaurantId = :restaurantId LIMIT 1") suspend fun getMenuItemForRestaurant(id: Long, restaurantId: Long): MenuItemEntity?
   @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertMenuItem(item: MenuItemEntity): Long
   @Update suspend fun updateMenuItem(item: MenuItemEntity)
   @Delete suspend fun deleteMenuItem(item: MenuItemEntity)
+
+  // QR Codes
+  @Query("SELECT * FROM qr_codes WHERE restaurantId = :restaurantId ORDER BY CASE WHEN qrType = 'RESTAURANT_MENU' THEN 0 ELSE 1 END, id ASC")
+  fun getQrCodesForRestaurant(restaurantId: Long): Flow<List<QrCodeEntity>>
+  @Query("SELECT * FROM qr_codes WHERE restaurantId = :restaurantId ORDER BY CASE WHEN qrType = 'RESTAURANT_MENU' THEN 0 ELSE 1 END, id ASC")
+  suspend fun getQrCodesForRestaurantOnce(restaurantId: Long): List<QrCodeEntity>
+  @Query("SELECT * FROM qr_codes WHERE qrToken = :qrToken LIMIT 1")
+  suspend fun getQrCodeByToken(qrToken: String): QrCodeEntity?
+  @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertQrCode(qr: QrCodeEntity): Long
+  @Update suspend fun updateQrCode(qr: QrCodeEntity)
+  @Delete suspend fun deleteQrCode(qr: QrCodeEntity)
+
+  // QR Order Links
+  @Query("SELECT * FROM qr_order_links WHERE cloudOrderId = :cloudOrderId LIMIT 1")
+  suspend fun getOrderLinkByCloudId(cloudOrderId: String): QrOrderLinkEntity?
+  @Query("SELECT * FROM qr_order_links WHERE localOrderId = :localOrderId LIMIT 1")
+  suspend fun getOrderLinkByLocalId(localOrderId: Long): QrOrderLinkEntity?
+  @Query("SELECT * FROM qr_order_links")
+  fun getAllQrOrderLinks(): Flow<List<QrOrderLinkEntity>>
+  @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertQrOrderLink(link: QrOrderLinkEntity)
 
   // Orders
   @Query("SELECT * FROM orders ORDER BY timestamp DESC") fun getAllOrders(): Flow<List<OrderEntity>>

@@ -147,7 +147,7 @@ object ElvoraSystemNotificationHelper {
         CHANNEL_NAME,
         NotificationManager.IMPORTANCE_HIGH
       ).apply {
-        description = "Instant chime & food alerts for incoming table and QR orders"
+        description = "Instant chime & food alerts for incoming table and POS orders"
         enableVibration(true)
         setSound(chimeUri, attrs)
       }
@@ -271,9 +271,12 @@ class ElvoraSoundNotificationEngine(context: Context) {
 
   init {
     queueExecutor.execute {
-      if (!isShutdown) {
-        ensureStreamVolumeUnmuted()
-        ElvoraSystemNotificationHelper.ensureChannel(appContext)
+      try {
+        if (!isShutdown) {
+          ensureStreamVolumeUnmuted()
+          ElvoraSystemNotificationHelper.ensureChannel(appContext)
+        }
+      } catch (_: Throwable) {
       }
     }
   }
@@ -308,7 +311,7 @@ class ElvoraSoundNotificationEngine(context: Context) {
         val target = (maxVol * 0.90f).toInt().coerceAtLeast(1)
         am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
       }
-    } catch (_: Exception) {
+    } catch (_: Throwable) {
     }
   }
 

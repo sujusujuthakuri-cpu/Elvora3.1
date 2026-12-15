@@ -168,11 +168,15 @@ fun ManageDashboardScreen(viewModel: ElvoraViewModel) {
         ManagementSectionCard("My Location, Number & Google Map", Icons.Default.LocationOn, Color(0xFF1A73E8)) {
           viewModel.navigateTo(ElvoraScreen.Settings)
         }
-        ManagementSectionCard("QR Menu & Customer Ordering", Icons.Default.QrCode2, ElvoraPrimary) {
-          viewModel.navigateTo(ElvoraScreen.QrMenuManager)
-        }
         ManagementSectionCard("Table & Order Notification Sounds", Icons.AutoMirrored.Filled.VolumeUp, ElvoraPrimary) {
           viewModel.navigateTo(ElvoraScreen.SoundSettings)
+        }
+        ManagementSectionCard("Digital QR Menu & Ordering Hub", Icons.Default.QrCode2, ElvoraPrimary) {
+          viewModel.selectedQrTableNumberFilter = null
+          viewModel.navigateTo(ElvoraScreen.QrMenuHub)
+        }
+        ManagementSectionCard("Customer Digital Menu Preview", Icons.Default.PhoneAndroid, ElvoraGold) {
+          viewModel.navigateTo(ElvoraScreen.CustomerMenuPreview)
         }
         ManagementSectionCard("Menu & Photo Customization", Icons.Default.RestaurantMenu, ElvoraPrimary) {
           viewModel.navigateTo(ElvoraScreen.Menu)

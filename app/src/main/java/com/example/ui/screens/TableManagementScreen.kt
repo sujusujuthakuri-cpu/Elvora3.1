@@ -193,11 +193,14 @@ fun TableManagementScreen(viewModel: ElvoraViewModel) {
                     Text("Status", fontSize = 11.sp)
                   }
                   Row {
-                    IconButton(onClick = {
-                      viewModel.generateQrForTable(table)
-                      viewModel.navigateTo(ElvoraScreen.QrMenuManager)
-                    }, modifier = Modifier.size(32.dp)) {
-                      Icon(Icons.Default.QrCode2, contentDescription = "Table QR", tint = ElvoraPrimary, modifier = Modifier.size(16.dp))
+                    IconButton(
+                      onClick = {
+                        viewModel.selectedQrTableNumberFilter = displayNumber
+                        viewModel.navigateTo(ElvoraScreen.QrMenuHub)
+                      },
+                      modifier = Modifier.size(32.dp).testTag("table_qr_button_${table.id}")
+                    ) {
+                      Icon(Icons.Default.QrCode2, contentDescription = "Table QR Code", tint = ElvoraPrimary, modifier = Modifier.size(17.dp))
                     }
                     IconButton(onClick = { openEditDialog(table) }, modifier = Modifier.size(32.dp)) {
                       Icon(Icons.Default.Edit, contentDescription = "Customize Table", tint = ElvoraBlue, modifier = Modifier.size(16.dp))

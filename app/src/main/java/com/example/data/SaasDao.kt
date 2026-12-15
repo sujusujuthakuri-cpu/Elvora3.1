@@ -11,11 +11,17 @@ interface SaasDao {
   @Query("SELECT * FROM tenant_users WHERE phone = :phone LIMIT 1")
   suspend fun getUserByPhone(phone: String): TenantUserEntity?
 
+  @Query("SELECT * FROM tenant_users WHERE id = :id LIMIT 1")
+  suspend fun getUserById(id: Long): TenantUserEntity?
+
   @Query("SELECT * FROM tenant_users WHERE email = :input OR phone = :input LIMIT 1")
   suspend fun getUserByEmailOrPhone(input: String): TenantUserEntity?
 
   @Query("SELECT * FROM tenant_users")
   fun getAllUsers(): Flow<List<TenantUserEntity>>
+
+  @Query("SELECT * FROM tenant_users")
+  suspend fun getAllUsersOnce(): List<TenantUserEntity>
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertUser(user: TenantUserEntity): Long

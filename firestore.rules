@@ -1,0 +1,321 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- Validation Helpers ---
+
+    function isValidRestaurant(data) {
+      return data.restaurantToken is string && data.restaurantToken.size() >= 2 && data.restaurantToken.size() <= 64 &&
+             data.ownerUid is string && data.ownerUid.size() >= 6 && data.ownerUid.size() <= 128 &&
+             data.localRestaurantId is int && data.localRestaurantId >= 1 &&
+             data.restaurantName is string && data.restaurantName.size() >= 1 && data.restaurantName.size() <= 120 &&
+             (!('restaurantType' in data) || (data.restaurantType is string && data.restaurantType.size() <= 50)) &&
+             (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+             (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+             data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 30 &&
+             data.currencySymbol is string && data.currencySymbol.size() >= 1 && data.currencySymbol.size() <= 10 &&
+             (data.taxRatePercent is number) && data.taxRatePercent >= 0 && data.taxRatePercent <= 50 &&
+             (!('googleMapsUrl' in data) || (data.googleMapsUrl is string && data.googleMapsUrl.size() <= 500)) &&
+             (!('publicBaseUrl' in data) || (data.publicBaseUrl is string && data.publicBaseUrl.size() <= 250)) &&
+             (!('tableOptions' in data) || (data.tableOptions is list && data.tableOptions.size() <= 100 && (data.tableOptions.size() == 0 || data.tableOptions[0] is string))) &&
+             data.active is bool;
+    }
+
+    function isValidMenuItem(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 6 && data.ownerUid.size() <= 128 &&
+             data.restaurantToken is string && data.restaurantToken.size() >= 2 && data.restaurantToken.size() <= 64 &&
+             data.localItemId is int && data.localItemId >= 0 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             (data.price is number) && data.price >= 0 && data.price <= 1000000 &&
+             (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 1000000)) &&
+             (!('offerBadge' in data) || (data.offerBadge is string && data.offerBadge.size() <= 60)) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 600)) &&
+             (!('webImageUrl' in data) || (data.webImageUrl is string && data.webImageUrl.size() <= 80000)) &&
+             data.veg is bool &&
+             data.available is bool &&
+             data.featured is bool &&
+             data.combo is bool &&
+             data.expectedPrepMinutes is int && data.expectedPrepMinutes >= 1 && data.expectedPrepMinutes <= 240 &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+             (!('sizesConfig' in data) || (data.sizesConfig is string && data.sizesConfig.size() <= 400)) &&
+             (!('addonsConfig' in data) || (data.addonsConfig is string && data.addonsConfig.size() <= 400)) &&
+             (!('extrasConfig' in data) || (data.extrasConfig is string && data.extrasConfig.size() <= 400)) &&
+             (!('enableSpiceLevel' in data) || data.enableSpiceLevel is bool) &&
+             (!('enableSugarLevel' in data) || data.enableSugarLevel is bool) &&
+             (!('enableIceLevel' in data) || data.enableIceLevel is bool);
+    }
+
+    function isValidQrCode(data) {
+      return data.qrToken is string && data.qrToken.size() >= 4 && data.qrToken.size() <= 128 &&
+             data.ownerUid is string && data.ownerUid.size() >= 6 && data.ownerUid.size() <= 128 &&
+             data.restaurantToken is string && data.restaurantToken.size() >= 2 && data.restaurantToken.size() <= 64 &&
+             data.qrType in ['RESTAURANT_MENU', 'TABLE'] &&
+             (!('localTableId' in data) || (data.localTableId is int && data.localTableId >= 0)) &&
+             data.tableNumber is string && data.tableNumber.size() <= 40 &&
+             data.tableName is string && data.tableName.size() <= 80 &&
+             (!('area' in data) || (data.area is string && data.area.size() <= 60)) &&
+             data.targetUrl is string && data.targetUrl.size() >= 12 && data.targetUrl.size() <= 500 &&
+             data.targetUrl.matches('^https://.*') &&
+             data.active is bool;
+    }
+
+    function isValidCustomerOrder(data) {
+      return data.orderNumber is string && data.orderNumber.size() >= 3 && data.orderNumber.size() <= 40 &&
+             data.restaurantToken is string && data.restaurantToken.size() >= 2 && data.restaurantToken.size() <= 64 &&
+             data.ownerUid is string && data.ownerUid.size() >= 6 && data.ownerUid.size() <= 128 &&
+             data.localRestaurantId is int && data.localRestaurantId >= 1 &&
+             data.qrId is string && data.qrId.size() >= 2 && data.qrId.size() <= 128 &&
+             data.tableNumber is string && data.tableNumber.size() <= 40 &&
+             data.tableName is string && data.tableName.size() >= 1 && data.tableName.size() <= 80 &&
+             data.orderType in ['Dine-in', 'Takeaway'] &&
+             (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 80)) &&
+             (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 30)) &&
+             (!('specialInstructions' in data) || (data.specialInstructions is string && data.specialInstructions.size() <= 300)) &&
+             data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 1000 &&
+             data.itemsLines is list && data.itemsLines.size() >= 1 && data.itemsLines.size() <= 50 &&
+             data.itemsLines[0] is string &&
+             (data.subtotal is number) && data.subtotal >= 0 && data.subtotal <= 5000000 &&
+             (data.discount is number) && data.discount >= 0 && data.discount <= 5000000 &&
+             (data.tax is number) && data.tax >= 0 && data.tax <= 5000000 &&
+             (data.grandTotal is number) && data.grandTotal > 0 && data.grandTotal <= 10000000 &&
+             data.status in ['Pending', 'Accepted', 'Preparing', 'Ready', 'Completed', 'Rejected', 'Cancelled'] &&
+             data.paymentMethod is string && data.paymentMethod.size() >= 2 && data.paymentMethod.size() <= 40 &&
+             (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 200)) &&
+             (!('prepMinutes' in data) || (data.prepMinutes is int && data.prepMinutes >= 1 && data.prepMinutes <= 240)) &&
+             data.source is string && data.source.size() >= 2 && data.source.size() <= 40;
+    }
+
+    // --- Collection Rules ---
+
+    match /restaurants/{restaurantId} {
+      // Customers can fetch a single active restaurant storefront by ID (token) to display the digital menu
+      allow get: if isValidId(restaurantId) &&
+                    (existing().active == true || (isSignedIn() && existing().ownerUid == request.auth.uid));
+
+      // Owners can list only their own restaurants
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(restaurantId) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().restaurantToken == restaurantId &&
+                       incoming().keys().hasAll([
+                         'restaurantToken', 'ownerUid', 'localRestaurantId', 'restaurantName',
+                         'currency', 'currencySymbol', 'taxRatePercent', 'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'restaurantToken', 'ownerUid', 'localRestaurantId', 'restaurantName',
+                         'restaurantType', 'city', 'address', 'phone', 'currency', 'currencySymbol',
+                         'taxRatePercent', 'googleMapsUrl', 'publicBaseUrl', 'tableOptions',
+                         'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidRestaurant(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(restaurantId) &&
+                       existing().ownerUid == request.auth.uid &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().restaurantToken == existing().restaurantToken &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidRestaurant(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'localRestaurantId', 'restaurantName', 'restaurantType', 'city', 'address',
+                         'phone', 'currency', 'currencySymbol', 'taxRatePercent', 'googleMapsUrl',
+                         'publicBaseUrl', 'tableOptions', 'active', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(restaurantId) &&
+                       existing().ownerUid == request.auth.uid;
+
+      // Menu catalog items under a restaurant (publicly readable so QR web menu loads without login)
+      match /menu_items/{itemId} {
+        allow get: if isValidId(restaurantId) && isValidId(itemId);
+        allow list: if isValidId(restaurantId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(restaurantId) &&
+                         isValidId(itemId) &&
+                         incoming().ownerUid == request.auth.uid &&
+                         incoming().restaurantToken == restaurantId &&
+                         incoming().keys().hasAll([
+                           'ownerUid', 'restaurantToken', 'localItemId', 'name', 'category',
+                           'price', 'veg', 'available', 'featured', 'combo',
+                           'expectedPrepMinutes', 'sortOrder', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'ownerUid', 'restaurantToken', 'localItemId', 'name', 'category',
+                           'price', 'originalPrice', 'offerBadge', 'description', 'webImageUrl',
+                           'veg', 'available', 'featured', 'combo', 'expectedPrepMinutes',
+                           'sortOrder', 'sizesConfig', 'addonsConfig', 'extrasConfig',
+                           'enableSpiceLevel', 'enableSugarLevel', 'enableIceLevel',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidMenuItem(incoming()) &&
+                         exists(/databases/$(database)/documents/restaurants/$(restaurantId)) &&
+                         get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerUid == request.auth.uid;
+
+        allow update: if isSignedIn() &&
+                         isValidId(restaurantId) &&
+                         isValidId(itemId) &&
+                         existing().ownerUid == request.auth.uid &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().restaurantToken == existing().restaurantToken &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidMenuItem(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'localItemId', 'name', 'category', 'price', 'originalPrice',
+                           'offerBadge', 'description', 'webImageUrl', 'veg', 'available',
+                           'featured', 'combo', 'expectedPrepMinutes', 'sortOrder',
+                           'sizesConfig', 'addonsConfig', 'extrasConfig', 'enableSpiceLevel',
+                           'enableSugarLevel', 'enableIceLevel', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(restaurantId) &&
+                         isValidId(itemId) &&
+                         existing().ownerUid == request.auth.uid;
+      }
+
+      // QR codes under a restaurant (public single-doc get so web menu validates active QR; owner-only list & writes)
+      match /qr_codes/{qrId} {
+        allow get: if isValidId(restaurantId) && isValidId(qrId);
+        allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+
+        allow create: if isSignedIn() &&
+                         isValidId(restaurantId) &&
+                         isValidId(qrId) &&
+                         incoming().ownerUid == request.auth.uid &&
+                         incoming().restaurantToken == restaurantId &&
+                         incoming().qrToken == qrId &&
+                         incoming().keys().hasAll([
+                           'qrToken', 'ownerUid', 'restaurantToken', 'qrType',
+                           'tableNumber', 'tableName', 'targetUrl', 'active', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'qrToken', 'ownerUid', 'restaurantToken', 'qrType', 'localTableId',
+                           'tableNumber', 'tableName', 'area', 'targetUrl', 'active', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidQrCode(incoming()) &&
+                         exists(/databases/$(database)/documents/restaurants/$(restaurantId)) &&
+                         get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerUid == request.auth.uid;
+
+        allow update: if isSignedIn() &&
+                         isValidId(restaurantId) &&
+                         isValidId(qrId) &&
+                         existing().ownerUid == request.auth.uid &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().restaurantToken == existing().restaurantToken &&
+                         incoming().qrToken == existing().qrToken &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidQrCode(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'qrType', 'localTableId', 'tableNumber', 'tableName', 'area',
+                           'targetUrl', 'active', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(restaurantId) &&
+                         isValidId(qrId) &&
+                         existing().ownerUid == request.auth.uid;
+      }
+    }
+
+    // Real-time customer orders placed via QR web menu (or in-app preview)
+    match /customer_orders/{orderId} {
+      // Owner can read their orders; unauthenticated customers can track ONLY by exact >=20-char high-entropy orderId
+      allow get: if isValidId(orderId) &&
+                    ((isSignedIn() && existing().ownerUid == request.auth.uid) || orderId.size() >= 20);
+
+      // List queries strictly require ownerUid filter matching signed-in owner
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+
+      // Customers (without login) or preview/admin can submit a validated order referencing an active restaurant (and active QR if scoped)
+      allow create: if isValidId(orderId) &&
+                       orderId.size() >= 20 &&
+                       incoming().keys().hasAll([
+                         'orderNumber', 'restaurantToken', 'ownerUid', 'localRestaurantId',
+                         'qrId', 'tableNumber', 'tableName', 'orderType', 'itemsSummary',
+                         'itemsLines', 'subtotal', 'discount', 'tax', 'grandTotal',
+                         'status', 'paymentMethod', 'source', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'orderNumber', 'restaurantToken', 'ownerUid', 'localRestaurantId',
+                         'qrId', 'tableNumber', 'tableName', 'orderType', 'customerName',
+                         'customerPhone', 'specialInstructions', 'itemsSummary', 'itemsLines',
+                         'subtotal', 'discount', 'tax', 'grandTotal', 'status', 'paymentMethod',
+                         'rejectionReason', 'prepMinutes', 'source', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().status == 'Pending' &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidCustomerOrder(incoming()) &&
+                       exists(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)) &&
+                       get(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)).data.ownerUid == incoming().ownerUid &&
+                       get(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)).data.active == true &&
+                       (
+                         incoming().qrId == 'DIRECT_MENU' ||
+                         (
+                           exists(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)/qr_codes/$(incoming().qrId)) &&
+                           get(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)/qr_codes/$(incoming().qrId)).data.active == true
+                         )
+                       );
+
+      // Only the restaurant owner can accept, reject, or advance order status (with terminal state lock)
+      allow update: if isSignedIn() &&
+                       isValidId(orderId) &&
+                       existing().ownerUid == request.auth.uid &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().restaurantToken == existing().restaurantToken &&
+                       incoming().orderNumber == existing().orderNumber &&
+                       incoming().createdAt == existing().createdAt &&
+                       !(existing().status in ['Completed', 'Rejected', 'Cancelled']) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidCustomerOrder(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'status', 'rejectionReason', 'prepMinutes', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(orderId) &&
+                       existing().ownerUid == request.auth.uid;
+    }
+  }
+}

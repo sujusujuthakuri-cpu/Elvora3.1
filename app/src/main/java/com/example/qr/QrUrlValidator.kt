@@ -1,0 +1,118 @@
+package com.example.qr
+
+import java.net.URI
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+
+object QrUrlValidator {
+  // Default free Google-hosted Firebase Hosting origin mapped to project gen-lang-client-0088160025
+  const val DEFAULT_PUBLIC_MENU_BASE_URL = "https://gen-lang-client-0088160025.web.app"
+
+  private val IPV4_REGEX = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+  private val TOKEN_REGEX = Regex("^[a-zA-Z0-9_-]{2,128}$")
+
+  fun validatePublicMenuBaseUrl(rawUrl: String): Result<String> {
+    val trimmed = rawUrl.trim().trimEnd('/')
+    if (trimmed.isBlank()) {
+      return Result.failure(IllegalArgumentException("Public HTTPS base URL cannot be empty."))
+    }
+
+    val uri = try {
+      URI(trimmed)
+    } catch (e: Exception) {
+      return Result.failure(IllegalArgumentException("Invalid URL syntax: ${e.message ?: "Malformed URL"}"))
+    }
+
+    val scheme = uri.scheme?.lowercase().orEmpty()
+    if (scheme != "https") {
+      return Result.failure(
+        IllegalArgumentException("QR URLs must use HTTPS (not $scheme://) so mobile cameras open directly in Chrome or Safari.")
+      )
+    }
+
+    val host = uri.host?.lowercase().orEmpty()
+    if (host.isBlank() || !host.contains('.')) {
+      return Result.failure(IllegalArgumentException("A valid public domain hostname is required (e.g. $DEFAULT_PUBLIC_MENU_BASE_URL)."))
+    }
+
+    if (isForbiddenPrivateOrPreviewHost(host)) {
+      return Result.failure(
+        IllegalArgumentException(
+          "Blocked non-public host '$host'. Private IPs, localhost, and temporary AI Studio preview links return HTTP 403 on customer phones."
+        )
+      )
+    }
+
+    if (uri.port != -1 && uri.port != 443) {
+      return Result.failure(IllegalArgumentException("Public QR URLs must use standard HTTPS port 443."))
+    }
+
+    return Result.success(trimmed)
+  }
+
+  fun isForbiddenPrivateOrPreviewHost(rawHost: String): Boolean {
+    val host = rawHost.trim().lowercase().removePrefix("[").removeSuffix("]")
+    if (host.isBlank()) return true
+    if (host == "localhost" || host == "::1" || host == "0.0.0.0") return true
+    if (host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localhost")) return true
+
+    // AI Studio temporary dev/preview hosts return HTTP 403 to external mobile browsers
+    if (host.startsWith("ais-dev-") ||
+      host.startsWith("ais-pre-") ||
+      host == "aistudio.google.com" ||
+      host.endsWith(".aistudio.google.com")
+    ) {
+      return true
+    }
+
+    if (IPV4_REGEX.matches(host)) {
+      val parts = host.split('.').mapNotNull { it.toIntOrNull() }
+      if (parts.size != 4 || parts.any { it !in 0..255 }) return true
+      val a = parts[0]
+      val b = parts[1]
+      if (a == 127 || a == 10 || a == 0) return true
+      if (a == 192 && b == 168) return true
+      if (a == 172 && b in 16..31) return true
+      if (a == 169 && b == 254) return true
+      return true // Any raw IP address is disallowed for public restaurant QR URLs
+    }
+
+    return false
+  }
+
+  fun sanitizeToken(raw: String, fallbackPrefix: String = "elvora"): String {
+    val cleaned = raw.trim()
+      .lowercase()
+      .replace(Regex("[^a-z0-9_-]+"), "-")
+      .trim('-', '_')
+      .take(48)
+    return if (cleaned.length >= 2) cleaned else "$fallbackPrefix-1"
+  }
+
+  fun buildQrMenuUrl(
+    baseUrl: String,
+    restaurantToken: String,
+    qrToken: String,
+    tableNumber: String? = null
+  ): Result<String> {
+    val validatedBase = validatePublicMenuBaseUrl(baseUrl).getOrElse { return Result.failure(it) }
+    val cleanRestToken = restaurantToken.trim()
+    val cleanQrToken = qrToken.trim()
+    if (!TOKEN_REGEX.matches(cleanRestToken)) {
+      return Result.failure(IllegalArgumentException("Invalid restaurant token '$cleanRestToken'."))
+    }
+    if (!TOKEN_REGEX.matches(cleanQrToken)) {
+      return Result.failure(IllegalArgumentException("Invalid QR token '$cleanQrToken'."))
+    }
+
+    val params = buildString {
+      append("r=").append(URLEncoder.encode(cleanRestToken, StandardCharsets.UTF_8.name()))
+      append("&q=").append(URLEncoder.encode(cleanQrToken, StandardCharsets.UTF_8.name()))
+      val cleanTable = tableNumber?.trim().orEmpty()
+      if (cleanTable.isNotBlank()) {
+        append("&t=").append(URLEncoder.encode(cleanTable, StandardCharsets.UTF_8.name()))
+      }
+    }
+    return Result.success("$validatedBase/?$params")
+  }
+}

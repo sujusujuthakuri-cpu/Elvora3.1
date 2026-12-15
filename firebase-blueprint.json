@@ -1,0 +1,191 @@
+{
+  "entities": {
+    "RestaurantTenant": {
+      "title": "RestaurantTenant",
+      "description": "Public storefront and ownership metadata for an ELVORA restaurant/cafe",
+      "type": "object",
+      "properties": {
+        "restaurantToken": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "localRestaurantId": { "type": "integer" },
+        "restaurantName": { "type": "string" },
+        "restaurantType": { "type": "string" },
+        "city": { "type": "string" },
+        "address": { "type": "string" },
+        "phone": { "type": "string" },
+        "currency": { "type": "string" },
+        "currencySymbol": { "type": "string" },
+        "taxRatePercent": { "type": "number" },
+        "googleMapsUrl": { "type": "string" },
+        "publicBaseUrl": { "type": "string" },
+        "tableOptions": { "type": "array" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "restaurantToken",
+        "ownerUid",
+        "localRestaurantId",
+        "restaurantName",
+        "currency",
+        "currencySymbol",
+        "taxRatePercent",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "Synced menu item displayed on the customer digital menu",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "restaurantToken": { "type": "string" },
+        "localItemId": { "type": "integer" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "price": { "type": "number" },
+        "originalPrice": { "type": "number" },
+        "offerBadge": { "type": "string" },
+        "description": { "type": "string" },
+        "webImageUrl": { "type": "string" },
+        "veg": { "type": "boolean" },
+        "available": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "combo": { "type": "boolean" },
+        "expectedPrepMinutes": { "type": "integer" },
+        "sortOrder": { "type": "integer" },
+        "sizesConfig": { "type": "string" },
+        "addonsConfig": { "type": "string" },
+        "extrasConfig": { "type": "string" },
+        "enableSpiceLevel": { "type": "boolean" },
+        "enableSugarLevel": { "type": "boolean" },
+        "enableIceLevel": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "restaurantToken",
+        "localItemId",
+        "name",
+        "category",
+        "price",
+        "veg",
+        "available",
+        "featured",
+        "combo",
+        "expectedPrepMinutes",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QrCodeConfig": {
+      "title": "QrCodeConfig",
+      "description": "Restaurant-wide or per-table QR destination record",
+      "type": "object",
+      "properties": {
+        "qrToken": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "restaurantToken": { "type": "string" },
+        "qrType": { "type": "string", "enum": ["RESTAURANT_MENU", "TABLE"] },
+        "localTableId": { "type": "integer" },
+        "tableNumber": { "type": "string" },
+        "tableName": { "type": "string" },
+        "area": { "type": "string" },
+        "targetUrl": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "qrToken",
+        "ownerUid",
+        "restaurantToken",
+        "qrType",
+        "tableNumber",
+        "tableName",
+        "targetUrl",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomerOrder": {
+      "title": "CustomerOrder",
+      "description": "Customer self-service order placed via QR digital menu",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string" },
+        "restaurantToken": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "localRestaurantId": { "type": "integer" },
+        "qrId": { "type": "string" },
+        "tableNumber": { "type": "string" },
+        "tableName": { "type": "string" },
+        "orderType": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "specialInstructions": { "type": "string" },
+        "itemsSummary": { "type": "string" },
+        "itemsLines": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "tax": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Accepted", "Preparing", "Ready", "Completed", "Rejected", "Cancelled"]
+        },
+        "paymentMethod": { "type": "string" },
+        "rejectionReason": { "type": "string" },
+        "prepMinutes": { "type": "integer" },
+        "source": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderNumber",
+        "restaurantToken",
+        "ownerUid",
+        "localRestaurantId",
+        "qrId",
+        "tableNumber",
+        "tableName",
+        "orderType",
+        "itemsSummary",
+        "itemsLines",
+        "subtotal",
+        "discount",
+        "tax",
+        "grandTotal",
+        "status",
+        "paymentMethod",
+        "source",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/restaurants/{restaurantId}": {
+      "schema": "RestaurantTenant",
+      "description": "Public storefront info and owner link for ELVORA cafes/restaurants"
+    },
+    "/restaurants/{restaurantId}/menu_items/{itemId}": {
+      "schema": "MenuItem",
+      "description": "Cloud-synced menu catalog items for external QR web ordering"
+    },
+    "/restaurants/{restaurantId}/qr_codes/{qrId}": {
+      "schema": "QrCodeConfig",
+      "description": "Active/deactivated QR destinations per table or restaurant-wide"
+    },
+    "/customer_orders/{orderId}": {
+      "schema": "CustomerOrder",
+      "description": "Real-time synchronized customer QR orders and status updates"
+    }
+  }
+}

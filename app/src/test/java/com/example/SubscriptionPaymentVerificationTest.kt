@@ -51,7 +51,6 @@ class SubscriptionPaymentVerificationTest {
     repository = ElvoraRepository(
       dao = db.elvoraDao(),
       saasDao = db.saasDao(),
-      qrDao = db.qrDao(),
       subscriptionDao = db.subscriptionDao()
     )
     runBlocking {
@@ -195,7 +194,7 @@ class SubscriptionPaymentVerificationTest {
     val entitlements = SubscriptionPlanCatalog.computeEntitlements(sub)
     assertTrue(entitlements.isSubscriptionActive)
     assertTrue(entitlements.isFeatureUnlocked(ElvoraFeature.POS_BILLING))
-    assertTrue(entitlements.isFeatureUnlocked(ElvoraFeature.QR_MENU_ORDERING))
+    assertTrue(entitlements.isFeatureUnlocked(ElvoraFeature.KDS))
     // Critical Requirement 9: NEVER unlock Advanced features for Standard subscribers
     assertFalse(entitlements.isFeatureUnlocked(ElvoraFeature.ADVANCED_ANALYTICS_REPORTS))
     assertFalse(entitlements.isFeatureUnlocked(ElvoraFeature.RECIPE_COSTING_AUTO_DEDUCT))

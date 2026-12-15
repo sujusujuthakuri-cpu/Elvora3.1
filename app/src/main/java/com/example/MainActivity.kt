@@ -1,7 +1,6 @@
 package com.example
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -34,35 +33,17 @@ import com.example.audio.ActiveOrderNotification
 import com.example.ui.components.*
 import com.example.ui.screens.*
 import com.example.ui.theme.ElvoraTheme
-import com.example.ui.viewmodel.CustomerSubScreen
 import com.example.ui.viewmodel.ElvoraScreen
 import com.example.ui.viewmodel.ElvoraViewModel
 import com.example.ui.viewmodel.SaasAuthScreen
 
 class MainActivity : ComponentActivity() {
-  private var latestDeepLinkUrl by mutableStateOf<String?>(null)
-
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
-    latestDeepLinkUrl = intent?.data?.toString()
 
     setContent {
       val viewModel: ElvoraViewModel = viewModel()
-
-      LaunchedEffect(latestDeepLinkUrl) {
-        val url = latestDeepLinkUrl
-        if (!url.isNullOrBlank()) {
-          val isMenuLink = url.contains("/menu", ignoreCase = true) ||
-            url.contains("table=", ignoreCase = true) ||
-            url.startsWith("elvora://", ignoreCase = true)
-          if (isMenuLink) {
-            viewModel.dismissLaunchSplash()
-            viewModel.scanQrAndOpenCustomerMenu(url)
-            latestDeepLinkUrl = null
-          }
-        }
-      }
 
       var showQuickActionSheet by remember { mutableStateOf(false) }
       var showGlobalSearch by remember { mutableStateOf(false) }
@@ -70,7 +51,6 @@ class MainActivity : ComponentActivity() {
       var showQuickIncomeDialog by remember { mutableStateOf(false) }
       var showQuickExpenseDialog by remember { mutableStateOf(false) }
       var showQuickPurchaseDialog by remember { mutableStateOf(false) }
-      var showQrScannerDialog by remember { mutableStateOf(false) }
 
       ElvoraTheme(darkTheme = viewModel.isDarkMode) {
         val saasScreen = viewModel.saasAuthScreen
@@ -78,12 +58,13 @@ class MainActivity : ComponentActivity() {
         fun handleActionRoute(key: String) {
           when (key) {
             "CreateOrder" -> viewModel.navigateTo(ElvoraScreen.CreateOrder)
-            "QrMenuManager" -> viewModel.navigateTo(ElvoraScreen.QrMenuManager)
             "QuickBilling" -> viewModel.navigateTo(ElvoraScreen.QuickBilling)
             "DeliveryOrder" -> viewModel.navigateTo(ElvoraScreen.DeliveryOrder)
             "Orders" -> viewModel.navigateTo(ElvoraScreen.Orders)
             "Tables" -> viewModel.navigateTo(ElvoraScreen.Tables)
             "Menu" -> viewModel.navigateTo(ElvoraScreen.Menu)
+            "QrMenuHub" -> viewModel.navigateTo(ElvoraScreen.QrMenuHub)
+            "CustomerMenuPreview" -> viewModel.navigateTo(ElvoraScreen.CustomerMenuPreview)
             "Inventory" -> viewModel.navigateTo(ElvoraScreen.Inventory)
             "LowStock" -> viewModel.navigateTo(ElvoraScreen.LowStock)
             "ShiftClosing" -> viewModel.navigateTo(ElvoraScreen.ShiftClosing)
@@ -113,30 +94,10 @@ class MainActivity : ComponentActivity() {
                 onRegisterClick = { viewModel.navigateSaas(SaasAuthScreen.Register) },
                 onLoginClick = { viewModel.navigateSaas(SaasAuthScreen.Login) },
                 onDemoClick = { viewModel.enterDemoWorkspace() },
-                onScanQrClick = { showQrScannerDialog = true },
-                onOpenTableMenu = { tableOrUrl ->
-                  viewModel.dismissLaunchSplash()
-                  viewModel.scanQrAndOpenCustomerMenu(tableOrUrl)
-                },
                 onSelectPlanClick = { plan ->
                   viewModel.selectSubscriptionPlan(plan)
                 },
                 onSuperAdminClick = { viewModel.navigateSaas(SaasAuthScreen.SuperAdmin) }
-              )
-            }
-            is SaasAuthScreen.CustomerMenu -> {
-              BackHandler {
-                when (viewModel.customerSubView) {
-                  is CustomerSubScreen.Cart -> viewModel.openCustomerSubView(CustomerSubScreen.Menu)
-                  is CustomerSubScreen.Checkout -> viewModel.openCustomerSubView(CustomerSubScreen.Cart)
-                  is CustomerSubScreen.Confirmation,
-                  is CustomerSubScreen.Tracking -> viewModel.openCustomerSubView(CustomerSubScreen.Menu)
-                  is CustomerSubScreen.Menu -> viewModel.exitCustomerMenu()
-                }
-              }
-              CustomerSelfOrderingHost(
-                viewModel = viewModel,
-                onScanAnotherQr = { showQrScannerDialog = true }
               )
             }
             is SaasAuthScreen.Register -> {
@@ -191,6 +152,7 @@ class MainActivity : ComponentActivity() {
                 ActivityResultContracts.RequestPermission()
               ) { }
               LaunchedEffect(Unit) {
+                viewModel.attemptSilentGoogleSignIn(mainContext)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                   val granted = ContextCompat.checkSelfPermission(
                     mainContext,
@@ -217,7 +179,6 @@ class MainActivity : ComponentActivity() {
                   is ElvoraScreen.Tables -> "Tables"
                   is ElvoraScreen.Menu -> "Menu"
                   is ElvoraScreen.Manage -> "Management Center"
-                  is ElvoraScreen.QrMenuManager -> "QR Menu & Ordering"
                   is ElvoraScreen.Finance -> "Finance"
                   is ElvoraScreen.Inventory -> "Inventory"
                   is ElvoraScreen.LowStock -> "Low-Stock Alerts"
@@ -233,6 +194,8 @@ class MainActivity : ComponentActivity() {
                   is ElvoraScreen.Support -> "Support"
                   is ElvoraScreen.Profile -> "Profile"
                   is ElvoraScreen.Subscription -> "My Subscription"
+                  is ElvoraScreen.QrMenuHub -> "QR Digital Menu & Ordering"
+                  is ElvoraScreen.CustomerMenuPreview -> "Customer Menu Preview"
                 }
 
               val isRootTab =
@@ -291,7 +254,6 @@ class MainActivity : ComponentActivity() {
                     is ElvoraScreen.Tables -> TableManagementScreen(viewModel)
                     is ElvoraScreen.Menu -> MenuManagementScreen(viewModel)
                     is ElvoraScreen.Manage -> ManageDashboardScreen(viewModel)
-                    is ElvoraScreen.QrMenuManager -> QrMenuManagementScreen(viewModel)
                     is ElvoraScreen.Finance -> FinanceScreen(viewModel)
                     is ElvoraScreen.Inventory -> InventoryScreen(viewModel)
                     is ElvoraScreen.LowStock -> LowStockScreen(viewModel)
@@ -307,6 +269,8 @@ class MainActivity : ComponentActivity() {
                     is ElvoraScreen.Support -> SupportScreen(viewModel)
                     is ElvoraScreen.Profile -> ProfileScreen(viewModel)
                     is ElvoraScreen.Subscription -> SubscriptionManagementScreen(viewModel)
+                    is ElvoraScreen.QrMenuHub -> QrMenuHubScreen(viewModel)
+                    is ElvoraScreen.CustomerMenuPreview -> CustomerMenuPreviewScreen(viewModel)
                   }
                 }
 
@@ -381,23 +345,6 @@ class MainActivity : ComponentActivity() {
             }
           }
 
-          LaunchedEffect(saasScreen) {
-            if (saasScreen is SaasAuthScreen.CustomerMenu) {
-              showQrScannerDialog = false
-            }
-          }
-
-          if (showQrScannerDialog) {
-            QrScannerDialog(
-              onDismiss = { showQrScannerDialog = false },
-              onScanUrl = { url, onErr ->
-                viewModel.scanQrAndOpenCustomerMenu(url, fromOwnerPreview = false) { err ->
-                  onErr(err)
-                }
-              }
-            )
-          }
-
           OrderNotificationBannerOverlay(
             viewModel = viewModel,
             modifier = Modifier
@@ -421,11 +368,6 @@ class MainActivity : ComponentActivity() {
         }
       }
     }
-  }
-
-  override fun onNewIntent(intent: Intent) {
-    super.onNewIntent(intent)
-    latestDeepLinkUrl = intent.data?.toString()
   }
 }
 
@@ -461,8 +403,6 @@ private fun MainAppNotificationsDialogHost(
     lowStockItems = summary.lowStockItems,
     delayedOrders = summary.delayedOrders,
     pendingShifts = summary.pendingShifts,
-    newQrOrders = summary.newQrOrders,
-    newQrOrderItemSummaries = summary.newQrOrderItemSummaries,
     activePosOrders = summary.activePosOrders,
     onDismiss = onDismiss,
     onOpenLowStock = {
@@ -476,10 +416,6 @@ private fun MainAppNotificationsDialogHost(
     onOpenShiftClosing = {
       onDismiss()
       viewModel.navigateTo(ElvoraScreen.ShiftClosing)
-    },
-    onOpenQrOrders = {
-      onDismiss()
-      viewModel.navigateTo(ElvoraScreen.QrMenuManager)
     },
     onOpenOrders = {
       onDismiss()
@@ -519,11 +455,7 @@ private fun OrderNotificationBannerOverlay(
           .clickable {
             viewModel.dismissActiveNotification()
             if (viewModel.saasAuthScreen is SaasAuthScreen.MainApp) {
-              if (notif.orderNumber.startsWith("QR-")) {
-                viewModel.navigateTo(ElvoraScreen.QrMenuManager)
-              } else {
-                viewModel.navigateTo(ElvoraScreen.Orders)
-              }
+              viewModel.navigateTo(ElvoraScreen.Orders)
             }
           }
       ) {
@@ -564,11 +496,7 @@ private fun OrderNotificationBannerOverlay(
                   )
                 }
                 Text(
-                  if (isCompletion) {
-                    "Order Ready • ${notif.orderNumber}"
-                  } else {
-                    "New Order • ${notif.orderNumber}"
-                  },
+                  if (isCompletion) "Order Ready • ${notif.orderNumber}" else "New Order • ${notif.orderNumber}",
                   color = androidx.compose.ui.graphics.Color.White,
                   fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                   fontSize = 13.sp,

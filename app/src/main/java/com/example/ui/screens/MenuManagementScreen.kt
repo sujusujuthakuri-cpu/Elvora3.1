@@ -36,6 +36,7 @@ import com.example.ui.components.DishImage
 import com.example.ui.components.FullPhotoViewerDialog
 import com.example.ui.components.rememberPhotoPickerController
 import com.example.ui.theme.*
+import com.example.ui.viewmodel.ElvoraScreen
 import com.example.ui.viewmodel.ElvoraViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -67,6 +68,9 @@ fun MenuManagementScreen(viewModel: ElvoraViewModel) {
   var enableSpiceLevel by remember { mutableStateOf(false) }
   var enableSugarLevel by remember { mutableStateOf(false) }
   var enableIceLevel by remember { mutableStateOf(false) }
+  var originalPrice by remember { mutableStateOf("") }
+  var offerBadge by remember { mutableStateOf("") }
+  var isCombo by remember { mutableStateOf(false) }
 
   val photoController = rememberPhotoPickerController(
     folder = "menu_photos",
@@ -108,6 +112,9 @@ fun MenuManagementScreen(viewModel: ElvoraViewModel) {
     enableSpiceLevel = false
     enableSugarLevel = false
     enableIceLevel = false
+    originalPrice = ""
+    offerBadge = ""
+    isCombo = false
     showItemDialog = true
   }
 
@@ -128,6 +135,9 @@ fun MenuManagementScreen(viewModel: ElvoraViewModel) {
     enableSpiceLevel = item.enableSpiceLevel
     enableSugarLevel = item.enableSugarLevel
     enableIceLevel = item.enableIceLevel
+    originalPrice = if (item.originalPrice > 0.0) item.originalPrice.toString().removeSuffix(".0") else ""
+    offerBadge = item.offerBadge
+    isCombo = item.isCombo
     showItemDialog = true
   }
 
@@ -207,6 +217,35 @@ fun MenuManagementScreen(viewModel: ElvoraViewModel) {
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold
           )
+        }
+      }
+      Spacer(modifier = Modifier.height(8.dp))
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        FilledTonalButton(
+          onClick = { viewModel.navigateTo(ElvoraScreen.CustomerMenuPreview) },
+          modifier = Modifier.weight(1f).testTag("menu_preview_customer_button"),
+          shape = RoundedCornerShape(10.dp),
+          colors = ButtonDefaults.filledTonalButtonColors(
+            containerColor = ElvoraPrimary.copy(alpha = 0.12f),
+            contentColor = ElvoraPrimary
+          )
+        ) {
+          Icon(Icons.Default.PhoneAndroid, contentDescription = "Preview Customer Menu", modifier = Modifier.size(16.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("Preview Menu", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+        Button(
+          onClick = { viewModel.navigateTo(ElvoraScreen.QrMenuHub) },
+          modifier = Modifier.weight(1f).testTag("menu_open_qr_hub_button"),
+          shape = RoundedCornerShape(10.dp),
+          colors = ButtonDefaults.buttonColors(containerColor = ElvoraCharcoal, contentColor = Color.White)
+        ) {
+          Icon(Icons.Default.QrCode2, contentDescription = "Open QR Menu Hub", modifier = Modifier.size(16.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("QR Hub & Sync", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
       }
       Spacer(modifier = Modifier.height(10.dp))
@@ -403,11 +442,29 @@ fun MenuManagementScreen(viewModel: ElvoraViewModel) {
                 }
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                  IconButton(onClick = { openEditDialog(item) }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Edit, contentDescription = "Edit Dish", tint = ElvoraBlue, modifier = Modifier.size(18.dp))
+                  if (searchQuery.isBlank() && selectedCategory == "All") {
+                    Row {
+                      IconButton(
+                        onClick = { viewModel.moveMenuItemOrder(item, moveUp = true) },
+                        modifier = Modifier.size(30.dp).testTag("move_dish_up_${item.id}")
+                      ) {
+                        Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Move Up", tint = ElvoraGrayText, modifier = Modifier.size(18.dp))
+                      }
+                      IconButton(
+                        onClick = { viewModel.moveMenuItemOrder(item, moveUp = false) },
+                        modifier = Modifier.size(30.dp).testTag("move_dish_down_${item.id}")
+                      ) {
+                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Move Down", tint = ElvoraGrayText, modifier = Modifier.size(18.dp))
+                      }
+                    }
                   }
-                  IconButton(onClick = { viewModel.deleteMenuItem(item) }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = ElvoraGrayText, modifier = Modifier.size(18.dp))
+                  Row {
+                    IconButton(onClick = { openEditDialog(item) }, modifier = Modifier.size(34.dp)) {
+                      Icon(Icons.Default.Edit, contentDescription = "Edit Dish", tint = ElvoraBlue, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = { viewModel.deleteMenuItem(item) }, modifier = Modifier.size(34.dp)) {
+                      Icon(Icons.Default.Delete, contentDescription = "Delete", tint = ElvoraGrayText, modifier = Modifier.size(18.dp))
+                    }
                   }
                 }
               }
@@ -505,6 +562,15 @@ fun MenuManagementScreen(viewModel: ElvoraViewModel) {
             }
 
             OutlinedTextField(
+              value = if (imageUrl.startsWith("https://")) imageUrl else "",
+              onValueChange = { imageUrl = it.trim() },
+              label = { Text("Or Paste Public HTTPS Image URL (Optional)") },
+              placeholder = { Text("https://example.com/dish.jpg") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth().testTag("dish_https_image_input")
+            )
+
+            OutlinedTextField(
               value = name,
               onValueChange = { name = it },
               label = { Text("Dish Name") },
@@ -513,10 +579,13 @@ fun MenuManagementScreen(viewModel: ElvoraViewModel) {
             )
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-              items(listOf("Appetizers", "Main Course", "Breads", "Beverages", "Desserts")) { quickCat ->
+              items(listOf("Combo Offers", "Snacks", "Appetizers", "Main Course", "Coffee", "Beverages", "Desserts")) { quickCat ->
                 FilterChip(
                   selected = category == quickCat,
-                  onClick = { category = quickCat },
+                  onClick = {
+                    category = quickCat
+                    if (quickCat == "Combo Offers") isCombo = true
+                  },
                   label = { Text(quickCat, fontSize = 11.sp) }
                 )
               }
@@ -616,6 +685,29 @@ fun MenuManagementScreen(viewModel: ElvoraViewModel) {
               Text("Enable Ice Level", fontSize = 13.sp)
               Switch(checked = enableIceLevel, onCheckedChange = { enableIceLevel = it })
             }
+            HorizontalDivider()
+            Text("Combo & Special Offer Pricing", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ElvoraPrimary)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+              Text("Combo Meal Offer", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+              Switch(checked = isCombo, onCheckedChange = { isCombo = it })
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              OutlinedTextField(
+                value = originalPrice,
+                onValueChange = { originalPrice = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                label = { Text("Original Price") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+              )
+              OutlinedTextField(
+                value = offerBadge,
+                onValueChange = { offerBadge = it },
+                label = { Text("Offer Tag (e.g. 20% OFF)") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+              )
+            }
           }
         },
         confirmButton = {
@@ -641,7 +733,11 @@ fun MenuManagementScreen(viewModel: ElvoraViewModel) {
                   extrasConfig = extrasConfig.trim(),
                   enableSpiceLevel = enableSpiceLevel,
                   enableSugarLevel = enableSugarLevel,
-                  enableIceLevel = enableIceLevel
+                  enableIceLevel = enableIceLevel,
+                  originalPrice = originalPrice.toDoubleOrNull() ?: 0.0,
+                  offerBadge = offerBadge.trim(),
+                  isCombo = isCombo,
+                  sortOrder = target?.sortOrder ?: ((menuItems.maxOfOrNull { it.sortOrder } ?: menuItems.size) + 1)
                 )
                 if (target == null) {
                   viewModel.addMenuItem(itemToSave)

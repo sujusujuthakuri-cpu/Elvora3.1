@@ -15,7 +15,7 @@ class SubscriptionSystemUnitTest {
       billingDurationMonths = 6,
       priceNpr = 6580.0,
       description = "6 Months Validity",
-      featuresList = "POS, KDS, QR Menu"
+      featuresList = "POS, KDS, Tables"
     )
 
     val standard12M = SubscriptionPlanEntity(
@@ -23,7 +23,7 @@ class SubscriptionSystemUnitTest {
       billingDurationMonths = 12,
       priceNpr = 11999.0,
       description = "12 Months Validity (1 Year)",
-      featuresList = "POS, KDS, QR Menu, Inventory"
+      featuresList = "POS, KDS, Tables, Inventory"
     )
 
     assertEquals("Standard", standard6M.planName)

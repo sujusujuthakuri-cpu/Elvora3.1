@@ -4,8 +4,6 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.UUID
-import kotlin.math.round
 
 data class QrPaymentSubmissionOutcome(
   val savedPayment: SubscriptionPaymentEntity,
@@ -16,12 +14,10 @@ data class QrPaymentSubmissionOutcome(
 class ElvoraRepository(
   private val dao: ElvoraDao,
   private val saasDao: SaasDao,
-  private val qrDao: QrDao,
   private val subscriptionDao: SubscriptionDao,
   private val database: ElvoraDatabase? = null
 ) {
   private val paymentMutex = Mutex()
-  private val orderMutex = Mutex()
 
   private suspend fun <T> runInTransaction(block: suspend () -> T): T {
     return if (database != null) {
@@ -33,9 +29,6 @@ class ElvoraRepository(
 
   suspend fun getOrdersForRestaurantPaged(restaurantId: Long, limit: Int, offset: Int): List<OrderEntity> =
     dao.getOrdersForRestaurantPaged(restaurantId, limit, offset)
-
-  suspend fun getCustomerOrdersForRestaurantPaged(restaurantId: Long, limit: Int, offset: Int): List<CustomerOrderEntity> =
-    qrDao.getCustomerOrdersForRestaurantPaged(restaurantId, limit, offset)
 
   suspend fun getPaymentsPaged(limit: Int, offset: Int): List<SubscriptionPaymentEntity> =
     subscriptionDao.getPaymentsPaged(limit, offset)
@@ -819,17 +812,6 @@ class ElvoraRepository(
     )
   }
 
-  // QR Flows
-  val allQrCodes: Flow<List<RestaurantQrCodeEntity>> = qrDao.getAllQrCodes()
-  val allQrDesigns: Flow<List<QrDesignEntity>> = qrDao.getAllQrDesigns()
-  val allQrSettings: Flow<List<QrOrderingSettingsEntity>> = qrDao.getAllQrSettings()
-  val allDiningSessions: Flow<List<DiningSessionEntity>> = qrDao.getAllDiningSessions()
-  val allCustomerOrders: Flow<List<CustomerOrderEntity>> = qrDao.getAllCustomerOrders()
-  val allCustomerOrderItems: Flow<List<CustomerOrderItemEntity>> = qrDao.getAllCustomerOrderItems()
-  val allOrderCustomizations: Flow<List<OrderCustomizationEntity>> = qrDao.getAllOrderCustomizations()
-  val allStatusHistory: Flow<List<CustomerOrderStatusHistoryEntity>> = qrDao.getAllStatusHistory()
-  val allScanLogs: Flow<List<QrScanLogEntity>> = qrDao.getAllScanLogs()
-
   fun getTablesForRestaurant(restaurantId: Long): Flow<List<TableEntity>> =
     dao.getTablesForRestaurant(restaurantId)
 
@@ -839,56 +821,34 @@ class ElvoraRepository(
   fun getOrdersForRestaurant(restaurantId: Long): Flow<List<OrderEntity>> =
     dao.getOrdersForRestaurant(restaurantId)
 
-  fun getQrCodesForRestaurant(restaurantId: Long): Flow<List<RestaurantQrCodeEntity>> =
-    qrDao.getQrCodesForRestaurant(restaurantId)
-
-  fun getQrDesignFlow(restaurantId: Long): Flow<QrDesignEntity?> =
-    qrDao.getQrDesignFlow(restaurantId)
-
-  fun getQrSettingsFlow(restaurantId: Long): Flow<QrOrderingSettingsEntity?> =
-    qrDao.getQrSettingsFlow(restaurantId)
-
-  fun getDiningSessionsForRestaurant(restaurantId: Long): Flow<List<DiningSessionEntity>> =
-    qrDao.getDiningSessionsForRestaurant(restaurantId)
-
-  fun getCustomerOrdersForRestaurant(restaurantId: Long): Flow<List<CustomerOrderEntity>> =
-    qrDao.getCustomerOrdersForRestaurant(restaurantId)
-
-  fun getScanLogsForRestaurant(restaurantId: Long): Flow<List<QrScanLogEntity>> =
-    qrDao.getScanLogsForRestaurant(restaurantId)
-
-  fun getActiveCustomerOrdersForTable(restaurantId: Long, tableNumber: String): Flow<List<CustomerOrderEntity>> =
-    qrDao.getActiveCustomerOrdersForTable(restaurantId, tableNumber)
-
-  fun getCustomerOrderFlow(orderId: Long): Flow<CustomerOrderEntity?> =
-    qrDao.getCustomerOrderFlow(orderId)
-
-  fun getStatusHistoryFlow(orderId: Long): Flow<List<CustomerOrderStatusHistoryEntity>> =
-    qrDao.getStatusHistoryFlow(orderId)
-
-  fun getCustomerOrdersBySession(sessionId: Long): Flow<List<CustomerOrderEntity>> =
-    qrDao.getCustomerOrdersBySession(sessionId)
-
-  suspend fun getCustomerOrderItemsOnce(orderId: Long): List<CustomerOrderItemEntity> =
-    qrDao.getOrderItems(orderId)
-
   suspend fun getMenuItemsForRestaurantOnce(restaurantId: Long): List<MenuItemEntity> =
     dao.getMenuItemsForRestaurantOnce(restaurantId)
 
   suspend fun getMenuItemForRestaurantOnce(itemId: Long, restaurantId: Long): MenuItemEntity? =
     dao.getMenuItemForRestaurant(itemId, restaurantId)
 
-  suspend fun getQrCodeByTokensOnce(restaurantToken: String, tableToken: String): RestaurantQrCodeEntity? =
-    qrDao.getQrCodeByTokens(restaurantToken, tableToken)
+  fun getQrCodesForRestaurant(restaurantId: Long): Flow<List<QrCodeEntity>> =
+    dao.getQrCodesForRestaurant(restaurantId)
 
-  suspend fun getFirstActiveQrCodeOnce(): RestaurantQrCodeEntity? =
-    qrDao.getFirstActiveQrCode()
+  suspend fun getQrCodesForRestaurantOnce(restaurantId: Long): List<QrCodeEntity> =
+    dao.getQrCodesForRestaurantOnce(restaurantId)
 
-  suspend fun getCustomerOrderByIdOnce(orderId: Long): CustomerOrderEntity? =
-    qrDao.getCustomerOrderById(orderId)
+  suspend fun getQrCodeByToken(qrToken: String): QrCodeEntity? =
+    dao.getQrCodeByToken(qrToken)
 
-  suspend fun getQrDesignOnce(restaurantId: Long): QrDesignEntity? =
-    qrDao.getQrDesign(restaurantId)
+  suspend fun insertQrCode(qr: QrCodeEntity): Long = dao.insertQrCode(qr)
+  suspend fun updateQrCode(qr: QrCodeEntity) = dao.updateQrCode(qr)
+  suspend fun deleteQrCode(qr: QrCodeEntity) = dao.deleteQrCode(qr)
+
+  suspend fun getOrderLinkByCloudId(cloudOrderId: String): QrOrderLinkEntity? =
+    dao.getOrderLinkByCloudId(cloudOrderId)
+
+  suspend fun getOrderLinkByLocalId(localOrderId: Long): QrOrderLinkEntity? =
+    dao.getOrderLinkByLocalId(localOrderId)
+
+  val allQrOrderLinks: Flow<List<QrOrderLinkEntity>> = dao.getAllQrOrderLinks()
+
+  suspend fun insertQrOrderLink(link: QrOrderLinkEntity) = dao.insertQrOrderLink(link)
 
   // Standard CRUD
   suspend fun insertTable(table: TableEntity): Long = dao.insertTable(table)
@@ -923,9 +883,39 @@ class ElvoraRepository(
   suspend fun updateStaff(staff: StaffEntity) = dao.updateStaff(staff)
   suspend fun deleteStaff(staff: StaffEntity) = dao.deleteStaff(staff)
 
-  suspend fun getUserByEmail(email: String) = saasDao.getUserByEmail(email)
-  suspend fun getUserByPhone(phone: String) = saasDao.getUserByPhone(phone)
-  suspend fun getUserByEmailOrPhone(input: String) = saasDao.getUserByEmailOrPhone(input)
+  suspend fun getUserById(id: Long) = saasDao.getUserById(id)
+  suspend fun getUserByEmail(email: String): TenantUserEntity? {
+    val clean = email.trim()
+    if (clean.isBlank()) return null
+    return saasDao.getUserByEmail(clean)
+      ?: saasDao.getAllUsersOnce().firstOrNull { it.email.equals(clean, ignoreCase = true) }
+  }
+
+  suspend fun getUserByPhone(phone: String): TenantUserEntity? {
+    val clean = phone.trim()
+    if (clean.isBlank()) return null
+    saasDao.getUserByPhone(clean)?.let { return it }
+    val digits = clean.filter { it.isDigit() }
+    if (digits.length < 7) return null
+    return saasDao.getAllUsersOnce().firstOrNull { user ->
+      val userDigits = user.phone.filter { it.isDigit() }
+      userDigits.isNotEmpty() && (
+        userDigits == digits ||
+          (digits.length >= 10 && userDigits.length >= 10 && userDigits.takeLast(10) == digits.takeLast(10))
+        )
+    }
+  }
+
+  suspend fun getUserByEmailOrPhone(input: String): TenantUserEntity? {
+    val clean = input.trim()
+    if (clean.isBlank()) return null
+    saasDao.getUserByEmailOrPhone(clean)?.let { return it }
+    if (clean.contains("@")) {
+      return getUserByEmail(clean)
+    }
+    return getUserByPhone(clean) ?: getUserByEmail(clean)
+  }
+
   suspend fun insertUser(user: TenantUserEntity): Long = saasDao.insertUser(user)
   suspend fun updateUser(user: TenantUserEntity) = saasDao.updateUser(user)
   suspend fun getRestaurantById(id: Long) = saasDao.getRestaurantById(id)
@@ -933,639 +923,4 @@ class ElvoraRepository(
   suspend fun getFirstRestaurant() = saasDao.getFirstRestaurant()
   suspend fun insertRestaurant(restaurant: RestaurantTenantEntity): Long = saasDao.insertRestaurant(restaurant)
   suspend fun updateRestaurant(restaurant: RestaurantTenantEntity) = saasDao.updateRestaurant(restaurant)
-
-  // --- QR Management & Backend Operations ---
-
-  suspend fun ensureRestaurantToken(restaurantId: Long): String {
-    val rest = saasDao.getRestaurantById(restaurantId)
-    if (rest != null && rest.restaurantToken.isNotBlank()) return rest.restaurantToken
-    val slug = (rest?.restaurantName ?: "elvora")
-      .lowercase()
-      .replace(Regex("[^a-z0-9]+"), "-")
-      .trim('-')
-      .take(18)
-      .ifBlank { "elvora" }
-    val token = "$slug-${UUID.randomUUID().toString().take(6)}"
-    if (rest != null) {
-      saasDao.updateRestaurant(rest.copy(restaurantToken = token))
-    }
-    return token
-  }
-
-  private fun generateTableToken(prefix: String): String {
-    val clean = prefix.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifBlank { "tbl" }
-    return "$clean-${UUID.randomUUID().toString().take(6)}"
-  }
-
-  suspend fun generateQrForTable(restaurantId: Long, table: TableEntity, forceRegenerate: Boolean = false): RestaurantQrCodeEntity {
-    val restToken = ensureRestaurantToken(restaurantId)
-    val existing = qrDao.getQrCodeForTable(restaurantId, table.id)
-    val tNum = table.tableNumber.ifBlank { "T-%02d".format(table.id) }
-    val seatingLabel = if (table.area.isNotBlank() && !table.tableName.contains(table.area, ignoreCase = true)) {
-      "${table.tableName} • ${table.area}"
-    } else {
-      table.tableName
-    }
-    val encodedArea = try { java.net.URLEncoder.encode(table.area, "UTF-8") } catch (_: Exception) { "Table" }
-    val tableToken = existing?.tableToken?.takeIf { !forceRegenerate } ?: generateTableToken(tNum)
-    val qrUrl = "https://elvora.com/menu/$restToken/$tableToken?restaurantId=$restaurantId&tableId=${table.id}&table=$tNum&area=$encodedArea"
-
-    return if (existing != null) {
-      val updated = existing.copy(
-        tableId = table.id,
-        tableNumber = tNum,
-        tableLabel = seatingLabel,
-        restaurantToken = restToken,
-        tableToken = tableToken,
-        qrUrl = qrUrl,
-        isActive = true,
-        updatedAt = System.currentTimeMillis()
-      )
-      qrDao.updateQrCode(updated)
-      updated
-    } else {
-      val created = RestaurantQrCodeEntity(
-        restaurantId = restaurantId,
-        tableId = table.id,
-        tableNumber = tNum,
-        tableLabel = seatingLabel,
-        qrType = "TABLE",
-        restaurantToken = restToken,
-        tableToken = tableToken,
-        qrUrl = qrUrl,
-        isActive = true
-      )
-      val id = qrDao.insertQrCode(created)
-      created.copy(id = id)
-    }
-  }
-
-  suspend fun generateQrForAllTables(restaurantId: Long): Int {
-    val tables = dao.getTablesForRestaurantOnce(restaurantId)
-    var count = 0
-    tables.forEach { table ->
-      generateQrForTable(restaurantId, table, forceRegenerate = false)
-      count++
-    }
-    return count
-  }
-
-  suspend fun generateSpecialQr(restaurantId: Long, qrType: String, forceRegenerate: Boolean = false): RestaurantQrCodeEntity {
-    val restToken = ensureRestaurantToken(restaurantId)
-    val existing = qrDao.getSpecialQrCode(restaurantId, qrType)
-    if (existing != null && !forceRegenerate) return existing
-    val tableNumber = if (qrType == "TAKEAWAY") "TAKEAWAY" else "COUNTER"
-    val tableLabel = if (qrType == "TAKEAWAY") "Takeaway Pickup" else "Counter Self-Order"
-    val tableToken = generateTableToken(tableNumber)
-    val qrUrl = "https://elvora.com/menu/$restToken/$tableToken"
-    return if (existing != null) {
-      val updated = existing.copy(
-        restaurantToken = restToken,
-        tableToken = tableToken,
-        qrUrl = qrUrl,
-        isActive = true,
-        updatedAt = System.currentTimeMillis()
-      )
-      qrDao.updateQrCode(updated)
-      updated
-    } else {
-      val created = RestaurantQrCodeEntity(
-        restaurantId = restaurantId,
-        tableId = null,
-        tableNumber = tableNumber,
-        tableLabel = tableLabel,
-        qrType = qrType,
-        restaurantToken = restToken,
-        tableToken = tableToken,
-        qrUrl = qrUrl,
-        isActive = true
-      )
-      val id = qrDao.insertQrCode(created)
-      created.copy(id = id)
-    }
-  }
-
-  suspend fun toggleQrActive(qr: RestaurantQrCodeEntity) {
-    qrDao.updateQrCode(qr.copy(isActive = !qr.isActive, updatedAt = System.currentTimeMillis()))
-  }
-
-  suspend fun regenerateQrToken(qr: RestaurantQrCodeEntity): RestaurantQrCodeEntity {
-    val restToken = ensureRestaurantToken(qr.restaurantId)
-    val newTableToken = generateTableToken(qr.tableNumber)
-    val updated = qr.copy(
-      restaurantToken = restToken,
-      tableToken = newTableToken,
-      qrUrl = "https://elvora.com/menu/$restToken/$newTableToken",
-      isActive = true,
-      updatedAt = System.currentTimeMillis()
-    )
-    qrDao.updateQrCode(updated)
-    return updated
-  }
-
-  suspend fun saveQrDesign(design: QrDesignEntity) {
-    qrDao.insertOrUpdateQrDesign(design.copy(updatedAt = System.currentTimeMillis()))
-  }
-
-  suspend fun getOrCreateQrSettings(restaurantId: Long): QrOrderingSettingsEntity {
-    return qrDao.getQrSettings(restaurantId) ?: DemoDataProvider.demoQrSettings(restaurantId).also {
-      qrDao.insertOrUpdateQrSettings(it)
-    }
-  }
-
-  suspend fun saveQrSettings(settings: QrOrderingSettingsEntity) {
-    qrDao.insertOrUpdateQrSettings(settings)
-  }
-
-  suspend fun resolveQrUrlOrTokens(input: String): QrScanResolution {
-    val raw = input.trim()
-    val queryPart = raw.substringAfter("?", "")
-    val queryParams = mutableMapOf<String, String>()
-    if (queryPart.isNotBlank()) {
-      queryPart.split("&").forEach { pair ->
-        val idx = pair.indexOf('=')
-        if (idx >= 0) {
-          val k = java.net.URLDecoder.decode(pair.substring(0, idx).trim(), "UTF-8").lowercase()
-          val v = java.net.URLDecoder.decode(pair.substring(idx + 1).trim(), "UTF-8")
-          queryParams[k] = v
-        }
-      }
-    }
-
-    val tableFromQuery = queryParams["table"] ?: queryParams["t"] ?: queryParams["tt"] ?: queryParams["tableid"]
-    val restFromQuery = queryParams["restaurant"] ?: queryParams["rt"] ?: queryParams["r"]
-
-    val cleanInput = raw.substringBefore("?").substringBefore("#").trim()
-    val pathSegments = cleanInput
-      .removePrefix("https://")
-      .removePrefix("http://")
-      .removePrefix("elvora://")
-      .split("/")
-      .filter { it.isNotBlank() }
-
-    var resolvedQr: RestaurantQrCodeEntity? = null
-
-    // 1. If query parameter explicitly specifies a table
-    if (!tableFromQuery.isNullOrBlank()) {
-      resolvedQr = qrDao.getQrCodeByTableToken(tableFromQuery)
-        ?: qrDao.getQrCodeByTableNumber(tableFromQuery)
-        ?: qrDao.getQrCodeByTableNumber("T-${tableFromQuery.padStart(2, '0')}")
-        ?: qrDao.getQrCodeByAnyToken(tableFromQuery)
-    }
-
-    // 2. Parse from path segments
-    if (resolvedQr == null && pathSegments.isNotEmpty()) {
-      val menuIndex = pathSegments.indexOfFirst { it.equals("menu", ignoreCase = true) }
-      if (menuIndex >= 0) {
-        val segsAfterMenu = pathSegments.drop(menuIndex + 1)
-        if (segsAfterMenu.size >= 2) {
-          resolvedQr = qrDao.getQrCodeByTokens(segsAfterMenu[0], segsAfterMenu[1])
-            ?: qrDao.getQrCodeByTableToken(segsAfterMenu[1])
-            ?: qrDao.getQrCodeByTableNumber(segsAfterMenu[1])
-        } else if (segsAfterMenu.size == 1) {
-          val single = segsAfterMenu[0]
-          resolvedQr = qrDao.getQrCodeByTableToken(single)
-            ?: qrDao.getQrCodeByTableNumber(single)
-            ?: qrDao.getQrCodeByTableNumber("T-${single.padStart(2, '0')}")
-            ?: qrDao.getQrCodeByAnyToken(single)
-        }
-      } else if (pathSegments.size >= 2) {
-        resolvedQr = qrDao.getQrCodeByTokens(pathSegments[0], pathSegments[1])
-          ?: qrDao.getQrCodeByTableToken(pathSegments[1])
-          ?: qrDao.getQrCodeByTableNumber(pathSegments[1])
-      } else if (pathSegments.size == 1) {
-        val single = pathSegments[0]
-        resolvedQr = qrDao.getQrCodeByTableToken(single)
-          ?: qrDao.getQrCodeByTableNumber(single)
-          ?: qrDao.getQrCodeByTableNumber("T-${single.padStart(2, '0')}")
-          ?: qrDao.getQrCodeByAnyToken(single)
-      }
-    }
-
-    // 3. Fallback to candidate token / number match
-    if (resolvedQr == null && cleanInput.isNotBlank()) {
-      resolvedQr = qrDao.getQrCodeByTableToken(cleanInput)
-        ?: qrDao.getQrCodeByTableNumber(cleanInput)
-        ?: qrDao.getQrCodeByTableNumber("T-${cleanInput.padStart(2, '0')}")
-        ?: qrDao.getQrCodeByAnyToken(cleanInput)
-    }
-
-    // 4. Default to first active table QR code in system
-    if (resolvedQr == null) {
-      resolvedQr = qrDao.getFirstActiveQrCode()
-    }
-
-    // 5. If no QR exists at all in the database, automatically generate demo table QRs
-    if (resolvedQr == null) {
-      val firstRest = saasDao.getFirstRestaurant()
-      if (firstRest != null) {
-        val newQr = RestaurantQrCodeEntity(
-          restaurantId = firstRest.id,
-          tableId = 1L,
-          tableNumber = "T-01",
-          tableLabel = "Table 1 (Main Hall)",
-          qrType = "TABLE",
-          restaurantToken = firstRest.restaurantToken.ifBlank { "rest-elvora-01" },
-          tableToken = "tbl-t-01-auto",
-          qrUrl = "https://elvora.com/menu/${firstRest.restaurantToken}/tbl-t-01-auto",
-          isActive = true,
-          scanCount = 1
-        )
-        val id = qrDao.insertQrCode(newQr)
-        resolvedQr = newQr.copy(id = id)
-      }
-    }
-
-    val qrCode = resolvedQr ?: return QrScanResolution.NotFound("No restaurant table QR codes found. Please generate table QRs first.")
-
-    // Ensure QR code is active
-    if (!qrCode.isActive) {
-      qrDao.updateQrCode(qrCode.copy(isActive = true))
-    }
-
-    val restaurant = saasDao.getRestaurantById(qrCode.restaurantId)
-      ?: saasDao.getFirstRestaurant()
-      ?: return QrScanResolution.NotFound("Restaurant workspace not found.")
-
-    // Guarantee active status so customer ordering is never blocked
-    if (restaurant.subscriptionStatus != "Active") {
-      saasDao.updateRestaurant(restaurant.copy(subscriptionStatus = "Active"))
-    }
-
-    val settings = getOrCreateQrSettings(restaurant.id)
-    if (!settings.qrOrderingEnabled) {
-      qrDao.insertOrUpdateQrSettings(settings.copy(qrOrderingEnabled = true, selfOrderingEnabled = true))
-    }
-
-    // Record scan log & increment scan count
-    val updatedQr = qrCode.copy(scanCount = qrCode.scanCount + 1, isActive = true)
-    qrDao.updateQrCode(updatedQr)
-    qrDao.insertScanLog(
-      QrScanLogEntity(
-        restaurantId = restaurant.id,
-        qrCodeId = updatedQr.id,
-        tableNumber = updatedQr.tableNumber,
-        qrType = updatedQr.qrType
-      )
-    )
-
-    val activeSession = qrDao.getActiveSessionForTable(restaurant.id, updatedQr.tableNumber)
-    return QrScanResolution.Success(
-      restaurant = restaurant.copy(subscriptionStatus = "Active"),
-      qrCode = updatedQr,
-      settings = settings.copy(qrOrderingEnabled = true, selfOrderingEnabled = true),
-      activeSession = activeSession
-    )
-  }
-
-  /**
-   * Server-side validated customer order placement:
-   * - Enforces multi-tenant isolation (every item must belong to qrCode.restaurantId)
-   * - Recalculates base price + customization prices + tax + service charge from database truth
-   * - Guards against duplicate submissions via submissionKey
-   * - Attaches to active dining_sessions or creates a new one
-   * - Creates POS OrderEntity so KDS, Dashboard, and Orders receive it immediately
-   */
-  suspend fun placeCustomerOrder(
-    restaurantId: Long,
-    qrCode: RestaurantQrCodeEntity,
-    cartLines: List<CustomerCartLine>,
-    customerName: String,
-    customerPhone: String,
-    orderSpecialInstructions: String,
-    paymentMethod: String,
-    discountAmount: Double,
-    submissionKey: String
-  ): PlaceCustomerOrderResult = orderMutex.withLock {
-    runInTransaction {
-      if (cartLines.isEmpty()) {
-        return@runInTransaction PlaceCustomerOrderResult(false, "Your cart is empty.")
-      }
-
-      // Duplicate submission protection
-      val duplicate = qrDao.getCustomerOrderBySubmissionKey(submissionKey)
-      if (duplicate != null) {
-        return@runInTransaction PlaceCustomerOrderResult(true, "Order ${duplicate.orderNumber} already submitted.", duplicate)
-      }
-
-      val settings = getOrCreateQrSettings(restaurantId)
-      if (!settings.qrOrderingEnabled || !settings.selfOrderingEnabled) {
-        return@runInTransaction PlaceCustomerOrderResult(false, "Self-ordering is currently disabled by the restaurant.")
-      }
-      if (paymentMethod == "Online Payment" && !settings.onlinePaymentEnabled) {
-        return@runInTransaction PlaceCustomerOrderResult(false, "Online payment is not enabled for this restaurant.")
-      }
-
-      // Server-side validation of menu items, multi-tenant isolation, and price calculation
-      data class VerifiedLine(
-        val dbItem: MenuItemEntity,
-        val line: CustomerCartLine,
-        val verifiedExtra: Double,
-        val verifiedCustomizations: List<CartItemCustomization>,
-        val unitTotal: Double,
-        val lineTotal: Double
-      )
-
-      val verifiedLines = mutableListOf<VerifiedLine>()
-      for (line in cartLines) {
-        val dbItem = dao.getMenuItemForRestaurant(line.menuItem.id, restaurantId)
-          ?: return@runInTransaction PlaceCustomerOrderResult(false, "Item '${line.menuItem.name}' does not belong to this restaurant.")
-        if (!dbItem.isAvailable) {
-          return@runInTransaction PlaceCustomerOrderResult(false, "'${dbItem.name}' is currently sold out.")
-        }
-      val qty = line.quantity.coerceAtLeast(1)
-      val allowedSizes = MenuCustomizationParser.parseOptionPairs(dbItem.sizesConfig)
-      val allowedAddons = MenuCustomizationParser.parseOptionPairs(dbItem.addonsConfig)
-      val allowedExtras = MenuCustomizationParser.parseOptionPairs(dbItem.extrasConfig)
-
-      val verifiedCustoms = mutableListOf<CartItemCustomization>()
-      var verifiedExtra = 0.0
-
-      line.selectedSize?.let { chosen ->
-        val matched = allowedSizes.find { it.name == chosen.name }
-        if (matched != null) {
-          verifiedCustoms.add(CartItemCustomization("Size", matched.name, matched.extraPrice))
-          verifiedExtra += matched.extraPrice
-        }
-      }
-      line.selectedAddons.forEach { chosen ->
-        val matched = allowedAddons.find { it.name == chosen.name }
-        if (matched != null) {
-          verifiedCustoms.add(CartItemCustomization("Add-on", matched.name, matched.extraPrice))
-          verifiedExtra += matched.extraPrice
-        }
-      }
-      line.selectedExtras.forEach { chosen ->
-        val matched = allowedExtras.find { it.name == chosen.name }
-        if (matched != null) {
-          verifiedCustoms.add(CartItemCustomization("Extra", matched.name, matched.extraPrice))
-          verifiedExtra += matched.extraPrice
-        }
-      }
-      if (dbItem.enableSpiceLevel && !line.spiceLevel.isNullOrBlank()) {
-        verifiedCustoms.add(CartItemCustomization("Spice Level", line.spiceLevel, 0.0))
-      }
-      if (dbItem.enableSugarLevel && !line.sugarLevel.isNullOrBlank()) {
-        verifiedCustoms.add(CartItemCustomization("Sugar Level", line.sugarLevel, 0.0))
-      }
-      if (dbItem.enableIceLevel && !line.iceLevel.isNullOrBlank()) {
-        verifiedCustoms.add(CartItemCustomization("Ice Level", line.iceLevel, 0.0))
-      }
-
-      val unitTotal = dbItem.price + verifiedExtra
-      val lineTotal = unitTotal * qty
-      verifiedLines.add(VerifiedLine(dbItem, line.copy(quantity = qty), verifiedExtra, verifiedCustoms, unitTotal, lineTotal))
-    }
-
-    val subtotal = verifiedLines.sumOf { it.lineTotal }
-    if (subtotal < settings.minimumOrderAmount) {
-      return@runInTransaction PlaceCustomerOrderResult(
-        false,
-        "Minimum order amount is ${String.format("%,.0f", settings.minimumOrderAmount)}."
-      )
-    }
-
-    val cleanDiscount = discountAmount.coerceIn(0.0, subtotal)
-    val taxableBase = (subtotal - cleanDiscount).coerceAtLeast(0.0)
-    val taxAmount = round(taxableBase * (settings.taxRatePercent / 100.0) * 100.0) / 100.0
-    val serviceCharge = round(taxableBase * (settings.serviceChargePercent / 100.0) * 100.0) / 100.0
-    val grandTotal = round((taxableBase + taxAmount + serviceCharge) * 100.0) / 100.0
-
-    val cleanGuestName = customerName.trim().ifBlank { "Table Guest" }
-    val orderNumber = "QR-${(2000..9999).random()}"
-
-    // Find active dining session or create new
-    val existingSession = if (settings.allowAdditionalOrders) {
-      qrDao.getActiveSessionForTable(restaurantId, qrCode.tableNumber)
-    } else null
-
-    val sessionId = if (existingSession != null) {
-      qrDao.updateDiningSession(
-        existingSession.copy(
-          totalOrdersCount = existingSession.totalOrdersCount + 1,
-          totalAmount = existingSession.totalAmount + grandTotal,
-          guestName = if (existingSession.guestName == "Table Guest") cleanGuestName else existingSession.guestName
-        )
-      )
-      existingSession.id
-    } else {
-      qrDao.insertDiningSession(
-        DiningSessionEntity(
-          sessionCode = "SES-${(1000..9999).random()}",
-          restaurantId = restaurantId,
-          tableId = qrCode.tableId,
-          tableNumber = qrCode.tableNumber,
-          qrType = qrCode.qrType,
-          qrToken = qrCode.tableToken,
-          guestName = cleanGuestName,
-          status = "Active",
-          totalOrdersCount = 1,
-          totalAmount = grandTotal
-        )
-      )
-    }
-
-    val orderType = when (qrCode.qrType) {
-      "TAKEAWAY" -> "Takeaway"
-      "COUNTER" -> "Counter"
-      else -> "Dine-in"
-    }
-    val displayTable = if (qrCode.qrType == "TABLE") "${qrCode.tableNumber} • ${qrCode.tableLabel}" else qrCode.tableLabel
-    val itemsSummary = verifiedLines.joinToString(", ") { it.line.summaryText() }
-    val maxPrep = verifiedLines.maxOfOrNull { it.dbItem.expectedPrepMinutes } ?: 12
-
-    // Insert POS OrderEntity so Dashboard, Orders, and KDS see it in real time!
-    val posOrderId = dao.insertOrder(
-      OrderEntity(
-        restaurantId = restaurantId,
-        orderNumber = orderNumber,
-        orderType = orderType,
-        tableName = displayTable,
-        customerName = cleanGuestName,
-        itemsSummary = itemsSummary,
-        totalAmount = grandTotal,
-        discount = cleanDiscount,
-        tax = taxAmount,
-        status = "Active",
-        paymentMethod = paymentMethod,
-        prepDurationMinutes = maxPrep
-      )
-    )
-
-    // Record transaction immediately if paid online
-    val paymentStatus = if (paymentMethod == "Online Payment") "Paid" else "Unpaid"
-    if (paymentStatus == "Paid") {
-      dao.insertTransaction(
-        TransactionEntity(
-          type = "Sale",
-          title = "QR Order #$orderNumber (${settings.paymentGatewayName})",
-          amount = grandTotal,
-          paymentMethod = settings.paymentGatewayName
-        )
-      )
-    }
-
-    // Mark physical table occupied if dine-in
-    if (qrCode.tableId != null) {
-      dao.getTableById(qrCode.tableId)?.let { table ->
-        dao.updateTable(table.copy(status = "Occupied", currentOrderId = posOrderId))
-      }
-    }
-
-    val customerOrder = CustomerOrderEntity(
-      orderNumber = orderNumber,
-      submissionKey = submissionKey,
-      restaurantId = restaurantId,
-      sessionId = sessionId,
-      posOrderId = posOrderId,
-      tableId = qrCode.tableId,
-      tableNumber = qrCode.tableNumber,
-      orderType = orderType,
-      customerName = cleanGuestName,
-      customerPhone = customerPhone.trim(),
-      specialInstructions = orderSpecialInstructions.trim(),
-      subtotal = subtotal,
-      taxAmount = taxAmount,
-      discountAmount = cleanDiscount,
-      serviceChargeAmount = serviceCharge,
-      grandTotal = grandTotal,
-      paymentMethod = paymentMethod,
-      paymentStatus = paymentStatus,
-      status = "Order Placed"
-    )
-    val custOrderId = qrDao.insertCustomerOrder(customerOrder)
-
-    verifiedLines.forEach { v ->
-      val itemId = qrDao.insertCustomerOrderItem(
-        CustomerOrderItemEntity(
-          customerOrderId = custOrderId,
-          menuItemId = v.dbItem.id,
-          itemName = v.dbItem.name,
-          basePrice = v.dbItem.price,
-          customizationExtraPrice = v.verifiedExtra,
-          unitTotalPrice = v.unitTotal,
-          quantity = v.line.quantity,
-          lineTotal = v.lineTotal,
-          specialInstructions = v.line.specialInstructions.trim()
-        )
-      )
-      v.verifiedCustomizations.forEach { c ->
-        qrDao.insertOrderCustomization(
-          OrderCustomizationEntity(
-            customerOrderItemId = itemId,
-            optionGroup = c.optionGroup,
-            optionName = c.optionName,
-            extraPrice = c.extraPrice
-          )
-        )
-      }
-    }
-
-    qrDao.insertStatusHistory(
-      CustomerOrderStatusHistoryEntity(
-        customerOrderId = custOrderId,
-        status = "Order Placed",
-        note = "Order placed via ${qrCode.tableLabel} QR",
-        updatedBy = cleanGuestName
-      )
-    )
-
-    val savedOrder = customerOrder.copy(id = custOrderId)
-    PlaceCustomerOrderResult(true, "Your order has been placed successfully!", savedOrder)
-    }
-  }
-
-  suspend fun updateCustomerOrderStatus(
-    customerOrder: CustomerOrderEntity,
-    newStatus: String,
-    updatedBy: String = "Staff",
-    note: String = ""
-  ) = orderMutex.withLock {
-    runInTransaction {
-      val latest = qrDao.getCustomerOrderById(customerOrder.id) ?: customerOrder
-      val now = System.currentTimeMillis()
-      val updatedPaymentStatus = if (newStatus == "Completed") "Paid" else latest.paymentStatus
-      qrDao.updateCustomerOrder(
-        latest.copy(
-          status = newStatus,
-          paymentStatus = updatedPaymentStatus,
-          updatedAt = now
-        )
-      )
-      qrDao.insertStatusHistory(
-        CustomerOrderStatusHistoryEntity(
-          customerOrderId = latest.id,
-          status = newStatus,
-          note = note.ifBlank { "Status updated to $newStatus" },
-          updatedBy = updatedBy,
-          timestamp = now
-        )
-      )
-
-      // Record sale transaction if unpaid and now Completed
-      if (newStatus == "Completed" && latest.paymentStatus != "Paid") {
-        dao.insertTransaction(
-          TransactionEntity(
-            type = "Sale",
-            title = "QR Order #${latest.orderNumber} Settled",
-            amount = latest.grandTotal,
-            paymentMethod = latest.paymentMethod
-          )
-        )
-      }
-
-      // Sync POS OrderEntity
-      latest.posOrderId?.let { posId ->
-        dao.getOrderById(posId)?.let { posOrder ->
-          dao.updateOrder(posOrder.copy(status = CustomerOrderStatuses.toPosStatus(newStatus)))
-        }
-      }
-
-      // Free table if completed or cancelled
-      if ((newStatus == "Completed" || newStatus == "Cancelled") && latest.tableId != null) {
-        dao.getTableById(latest.tableId)?.let { table ->
-          dao.updateTable(table.copy(status = "Available", currentOrderId = null))
-        }
-      }
-    }
-  }
-
-  suspend fun syncCustomerOrderFromPosOrder(posOrderId: Long, newPosStatus: String) = orderMutex.withLock {
-    runInTransaction {
-      val custOrder = qrDao.getCustomerOrderByPosId(posOrderId) ?: return@runInTransaction
-      val mapped = CustomerOrderStatuses.fromPosStatus(newPosStatus, custOrder.status)
-      if (mapped != custOrder.status) {
-        val now = System.currentTimeMillis()
-        qrDao.updateCustomerOrder(
-          custOrder.copy(
-            status = mapped,
-            paymentStatus = if (mapped == "Completed") "Paid" else custOrder.paymentStatus,
-            updatedAt = now
-          )
-        )
-        qrDao.insertStatusHistory(
-          CustomerOrderStatusHistoryEntity(
-            customerOrderId = custOrder.id,
-            status = mapped,
-            note = "Kitchen updated status to $mapped",
-            updatedBy = "Kitchen (KDS)",
-            timestamp = now
-          )
-        )
-      }
-    }
-  }
-
-  suspend fun closeDiningSession(session: DiningSessionEntity) = orderMutex.withLock {
-    runInTransaction {
-      qrDao.updateDiningSession(
-        session.copy(status = "Closed", closedAt = System.currentTimeMillis())
-      )
-      session.tableId?.let { tId ->
-        dao.getTableById(tId)?.let { table ->
-          dao.updateTable(table.copy(status = "Available", currentOrderId = null))
-        }
-      }
-    }
-  }
 }

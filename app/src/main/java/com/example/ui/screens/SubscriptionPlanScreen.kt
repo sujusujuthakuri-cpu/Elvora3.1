@@ -106,7 +106,7 @@ fun SubscriptionPlanScreen(
           features = listOf(
             "Instant activation without payment",
             "Full POS Billing & Live KDS",
-            "QR Digital Menu & Table Orders",
+            "Table, Takeaway & Delivery Management",
             "Inventory & Recipe Tracking",
             "Shift Handover & Financial Reports"
           ),
@@ -125,7 +125,7 @@ fun SubscriptionPlanScreen(
           description = "Complete restaurant management package with continuous updates and automatic cloud backups.",
           features = listOf(
             "Complete POS, Tables & Quick Billing",
-            "Unlimited Table QR Menus & Mobile Scan",
+            "Full Menu & Category Customization",
             "Ingredient & Low-Stock Alerts",
             "Kitchen Display System (KDS)",
             "Staff Roles & Audit Logs",

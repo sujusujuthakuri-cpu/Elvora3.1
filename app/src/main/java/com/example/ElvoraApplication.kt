@@ -5,8 +5,18 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.google.firebase.FirebaseApp
 
 class ElvoraApplication : Application(), ImageLoaderFactory {
+  override fun onCreate() {
+    super.onCreate()
+    runCatching {
+      if (FirebaseApp.getApps(this).isEmpty()) {
+        FirebaseApp.initializeApp(this)
+      }
+    }
+  }
+
   override fun newImageLoader(): ImageLoader {
     return ImageLoader.Builder(this)
       .memoryCache {

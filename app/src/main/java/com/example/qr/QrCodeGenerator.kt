@@ -3,489 +3,754 @@ package com.example.qr
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.graphics.*
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.os.Build
-import android.os.CancellationSignal
 import android.os.Environment
-import android.os.ParcelFileDescriptor
-import android.print.PageRange
-import android.print.PrintAttributes
-import android.print.PrintDocumentAdapter
-import android.print.PrintDocumentInfo
-import android.print.PrintManager
 import android.provider.MediaStore
-import android.util.LruCache
-import androidx.compose.foundation.Canvas
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.unit.IntSize
 import androidx.core.content.FileProvider
-import com.example.R
-import com.example.data.MenuItemEntity
-import com.example.data.QrDesignEntity
-import com.example.data.RestaurantQrCodeEntity
-import com.google.zxing.BarcodeFormat
+import com.example.data.QrCodeEntity
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
 import com.google.zxing.EncodeHintType
-import com.google.zxing.common.BitMatrix
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.google.zxing.qrcode.encoder.Encoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
-import kotlin.math.roundToInt
+
+enum class QrDesignStyle(
+  val displayName: String,
+  val posterTopColor: Int,
+  val posterBottomColor: Int,
+  val cardSurfaceColor: Int,
+  val accentColor: Int,
+  val secondaryAccentColor: Int,
+  val qrForegroundColor: Int,
+  val qrBackgroundColor: Int,
+  val finderOuterColor: Int,
+  val finderInnerColor: Int,
+  val bodyTextColor: Int,
+  val mutedTextColor: Int,
+  val dotRadiusFactor: Float
+) {
+  ROYAL_GOLD(
+    displayName = "Royal Gold",
+    posterTopColor = Color.rgb(22, 16, 14),
+    posterBottomColor = Color.rgb(44, 30, 22),
+    cardSurfaceColor = Color.rgb(252, 249, 242),
+    accentColor = Color.rgb(197, 148, 43),
+    secondaryAccentColor = Color.rgb(253, 230, 138),
+    qrForegroundColor = Color.rgb(26, 18, 15),
+    qrBackgroundColor = Color.WHITE,
+    finderOuterColor = Color.rgb(168, 121, 24),
+    finderInnerColor = Color.rgb(26, 18, 15),
+    bodyTextColor = Color.rgb(26, 18, 15),
+    mutedTextColor = Color.rgb(107, 92, 81),
+    dotRadiusFactor = 0.36f
+  ),
+  TERRACOTTA_BISTRO(
+    displayName = "Terracotta Bistro",
+    posterTopColor = Color.rgb(154, 52, 18),
+    posterBottomColor = Color.rgb(200, 90, 23),
+    cardSurfaceColor = Color.rgb(255, 249, 245),
+    accentColor = Color.rgb(200, 90, 23),
+    secondaryAccentColor = Color.rgb(254, 243, 199),
+    qrForegroundColor = Color.rgb(38, 23, 17),
+    qrBackgroundColor = Color.WHITE,
+    finderOuterColor = Color.rgb(180, 68, 18),
+    finderInnerColor = Color.rgb(38, 23, 17),
+    bodyTextColor = Color.rgb(38, 23, 17),
+    mutedTextColor = Color.rgb(112, 89, 77),
+    dotRadiusFactor = 0.34f
+  ),
+  EMERALD_MODERN(
+    displayName = "Emerald Reserve",
+    posterTopColor = Color.rgb(6, 78, 59),
+    posterBottomColor = Color.rgb(4, 108, 78),
+    cardSurfaceColor = Color.rgb(247, 252, 249),
+    accentColor = Color.rgb(5, 122, 85),
+    secondaryAccentColor = Color.rgb(209, 250, 229),
+    qrForegroundColor = Color.rgb(15, 36, 29),
+    qrBackgroundColor = Color.WHITE,
+    finderOuterColor = Color.rgb(5, 122, 85),
+    finderInnerColor = Color.rgb(15, 36, 29),
+    bodyTextColor = Color.rgb(15, 36, 29),
+    mutedTextColor = Color.rgb(75, 101, 91),
+    dotRadiusFactor = 0.24f
+  ),
+  CLASSIC_ESPRESSO(
+    displayName = "Classic Espresso",
+    posterTopColor = Color.rgb(45, 25, 17),
+    posterBottomColor = Color.rgb(72, 42, 30),
+    cardSurfaceColor = Color.rgb(250, 246, 240),
+    accentColor = Color.rgb(200, 90, 23),
+    secondaryAccentColor = Color.rgb(253, 230, 138),
+    qrForegroundColor = Color.rgb(31, 22, 18),
+    qrBackgroundColor = Color.WHITE,
+    finderOuterColor = Color.rgb(31, 22, 18),
+    finderInnerColor = Color.rgb(31, 22, 18),
+    bodyTextColor = Color.rgb(31, 22, 18),
+    mutedTextColor = Color.rgb(110, 95, 86),
+    dotRadiusFactor = 0.08f
+  )
+}
+
+data class QrExportResult(
+  val internalFile: File,
+  val downloadsDisplayPath: String
+)
 
 object QrCodeGenerator {
 
-  private val qrBitmapCache = object : LruCache<String, ImageBitmap>(48) {}
-
-  fun getCachedQrImageBitmap(content: String, qrColorHex: String): ImageBitmap? {
-    return qrBitmapCache.get("$content|$qrColorHex")
-  }
-
-  fun renderQrMatrixImageBitmap(content: String, qrColorHex: String): ImageBitmap {
-    val key = "$content|$qrColorHex"
-    qrBitmapCache.get(key)?.let { return it }
-
-    val matrix = encodeMatrix(content, 0)
-    val count = matrix.width
-    val qrInt = parseHexColor(qrColorHex, android.graphics.Color.parseColor("#252525"))
-    val pixels = IntArray(count * count)
-    for (y in 0 until count) {
-      val rowOffset = y * count
-      for (x in 0 until count) {
-        pixels[rowOffset + x] = if (matrix.get(x, y)) qrInt else android.graphics.Color.WHITE
-      }
-    }
-    val bitmap = Bitmap.createBitmap(pixels, count, count, Bitmap.Config.ARGB_8888)
-    val imageBitmap = bitmap.asImageBitmap()
-    qrBitmapCache.put(key, imageBitmap)
-    return imageBitmap
-  }
-
-  fun parseHexColor(hex: String, fallback: Int = android.graphics.Color.BLACK): Int {
-    return try {
-      android.graphics.Color.parseColor(hex)
-    } catch (_: Exception) {
-      fallback
-    }
-  }
-
-  fun parseComposeColor(hex: String, fallback: Color = Color.Black): Color {
-    return try {
-      Color(android.graphics.Color.parseColor(hex))
-    } catch (_: Exception) {
-      fallback
-    }
-  }
-
-  fun encodeMatrix(content: String, size: Int = 33): BitMatrix {
-    val hints = mapOf(
-      EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.H,
-      EncodeHintType.MARGIN to 1
+  fun generateQrBitmap(url: String, sizePx: Int = 720): Bitmap {
+    return generateStyledQrBitmap(
+      url = url,
+      sizePx = sizePx,
+      style = QrDesignStyle.CLASSIC_ESPRESSO,
+      includeCenterEmblem = false
     )
-    return QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size, hints)
   }
 
-  fun renderQrPosterBitmap(
-    context: Context,
-    qr: RestaurantQrCodeEntity,
-    design: QrDesignEntity,
-    widthPx: Int = 840,
-    heightPx: Int = 1120,
-    urlResolver: (RestaurantQrCodeEntity) -> String = { it.qrUrl }
+  fun generateStyledQrBitmap(
+    url: String,
+    sizePx: Int = 720,
+    style: QrDesignStyle = QrDesignStyle.ROYAL_GOLD,
+    includeCenterEmblem: Boolean = true
   ): Bitmap {
-    val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-
-    val bgInt = parseHexColor(design.backgroundColorHex, android.graphics.Color.WHITE)
-    val qrInt = parseHexColor(design.qrColorHex, android.graphics.Color.parseColor("#252525"))
-    val borderInt = parseHexColor(design.borderColorHex, android.graphics.Color.parseColor("#C8102E"))
-    val isDarkBg = (android.graphics.Color.red(bgInt) * 0.299 + android.graphics.Color.green(bgInt) * 0.587 + android.graphics.Color.blue(bgInt) * 0.114) < 128
-    val primaryTextInt = if (isDarkBg) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#1F2937")
-    val mutedTextInt = if (isDarkBg) android.graphics.Color.LTGRAY else android.graphics.Color.parseColor("#6B7280")
-
-    // Outer card background
-    canvas.drawColor(bgInt)
-
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    val margin = 34f
-    val cardRect = RectF(margin, margin, widthPx - margin, heightPx - margin)
-
-    if (design.showBorder) {
-      paint.style = Paint.Style.STROKE
-      paint.color = borderInt
-      paint.strokeWidth = when (design.frameStyle) {
-        "Tabletop Tent" -> 16f
-        "Badge Frame" -> 10f
-        else -> 6f
-      }
-      canvas.drawRoundRect(cardRect, 40f, 40f, paint)
-    }
-
-    // Header band for Badge Frame / Tabletop Tent
-    var yCursor = 95f
-    if (design.frameStyle == "Badge Frame" || design.frameStyle == "Tabletop Tent") {
-      paint.style = Paint.Style.FILL
-      paint.color = borderInt
-      val headerRect = RectF(margin + 24f, 64f, widthPx - margin - 24f, 134f)
-      canvas.drawRoundRect(headerRect, 24f, 24f, paint)
-      paint.color = android.graphics.Color.WHITE
-      paint.textSize = 34f
-      paint.textAlign = Paint.Align.CENTER
-      paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-      canvas.drawText(design.headerText.uppercase(), widthPx / 2f, 111f, paint)
-      yCursor = 186f
-    } else {
-      paint.style = Paint.Style.FILL
-      paint.color = borderInt
-      paint.textSize = 32f
-      paint.textAlign = Paint.Align.CENTER
-      paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-      canvas.drawText(design.headerText.uppercase(), widthPx / 2f, 108f, paint)
-      yCursor = 160f
-    }
-
-    // Logo + Restaurant Name
-    if (design.showLogo) {
-      try {
-        val logoBitmap = BitmapFactory.decodeResource(context.resources, R.drawable.ic_elvora_logo)
-        if (logoBitmap != null) {
-          val logoSize = 86
-          val scaled = Bitmap.createScaledBitmap(logoBitmap, logoSize, logoSize, true)
-          canvas.drawBitmap(scaled, (widthPx - logoSize) / 2f, yCursor - 10f, null)
-          yCursor += logoSize + 28f
-        }
-      } catch (_: Exception) {
-        yCursor += 20f
-      }
-    }
-
-    paint.style = Paint.Style.FILL
-    paint.color = primaryTextInt
-    paint.textSize = 38f
-    paint.textAlign = Paint.Align.CENTER
-    paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-    canvas.drawText(design.restaurantDisplayName.take(28), widthPx / 2f, yCursor, paint)
-    yCursor += 44f
-
-    // QR Code white quiet-zone container for guaranteed scan reliability
-    val qrBoxSize = 460f
-    val qrLeft = (widthPx - qrBoxSize) / 2f
-    val qrTop = yCursor + 12f
-    paint.color = android.graphics.Color.WHITE
-    paint.style = Paint.Style.FILL
-    canvas.drawRoundRect(
-      RectF(qrLeft - 22f, qrTop - 22f, qrLeft + qrBoxSize + 22f, qrTop + qrBoxSize + 22f),
-      28f,
-      28f,
-      paint
+    require(sizePx >= 120) { "QR size must be at least 120px" }
+    val hints = mapOf(
+      EncodeHintType.CHARACTER_SET to "UTF-8",
+      EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.H
     )
-    if (!isDarkBg) {
-      paint.style = Paint.Style.STROKE
-      paint.color = android.graphics.Color.parseColor("#E5E7EB")
-      paint.strokeWidth = 3f
+    val qrCode = Encoder.encode(url, ErrorCorrectionLevel.H, hints)
+    val matrix = qrCode.matrix
+      ?: return generatePlainFallbackQrBitmap(url, sizePx)
+
+    val moduleCount = matrix.width
+    val quietModules = 2
+    val totalModules = moduleCount + quietModules * 2
+    val cellSize = sizePx.toFloat() / totalModules.toFloat()
+
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    canvas.drawColor(style.qrBackgroundColor)
+
+    val drawEmblem = includeCenterEmblem && moduleCount >= 29 && sizePx >= 200
+    val centerModule = moduleCount / 2f
+    val emblemHalfModules = if (drawEmblem) (moduleCount * 0.115f).coerceIn(2.6f, 3.8f) else 0f
+
+    fun isInFinderZone(mx: Int, my: Int): Boolean {
+      val inTopLeft = mx in 0..6 && my in 0..6
+      val inTopRight = mx in (moduleCount - 7) until moduleCount && my in 0..6
+      val inBottomLeft = mx in 0..6 && my in (moduleCount - 7) until moduleCount
+      return inTopLeft || inTopRight || inBottomLeft
+    }
+
+    fun isInEmblemZone(mx: Int, my: Int): Boolean {
+      if (!drawEmblem) return false
+      val cx = mx + 0.5f
+      val cy = my + 0.5f
+      return kotlin.math.abs(cx - centerModule) <= emblemHalfModules &&
+        kotlin.math.abs(cy - centerModule) <= emblemHalfModules
+    }
+
+    val modulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = style.qrForegroundColor
+      this.style = Paint.Style.FILL
+    }
+    val moduleRadius = cellSize * style.dotRadiusFactor
+    val inset = if (style.dotRadiusFactor > 0.25f) cellSize * 0.055f else 0f
+
+    for (my in 0 until moduleCount) {
+      for (mx in 0 until moduleCount) {
+        if (matrix.get(mx, my).toInt() != 1) continue
+        if (isInFinderZone(mx, my) || isInEmblemZone(mx, my)) continue
+        val left = (mx + quietModules) * cellSize + inset
+        val top = (my + quietModules) * cellSize + inset
+        val right = (mx + quietModules + 1) * cellSize - inset
+        val bottom = (my + quietModules + 1) * cellSize - inset
+        if (moduleRadius > 0.5f) {
+          canvas.drawRoundRect(RectF(left, top, right, bottom), moduleRadius, moduleRadius, modulePaint)
+        } else {
+          canvas.drawRect(left, top, right, bottom, modulePaint)
+        }
+      }
+    }
+
+    // Draw crisp ISO-compliant styled 7x7 finder patterns at the 3 corners
+    val outerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = style.finderOuterColor
+      this.style = Paint.Style.FILL
+    }
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = style.qrBackgroundColor
+      this.style = Paint.Style.FILL
+    }
+    val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = style.finderInnerColor
+      this.style = Paint.Style.FILL
+    }
+
+    fun drawFinder(startMx: Int, startMy: Int) {
+      val left = (startMx + quietModules) * cellSize
+      val top = (startMy + quietModules) * cellSize
+      val size = 7f * cellSize
+      val outerCorner = cellSize * if (style == QrDesignStyle.CLASSIC_ESPRESSO) 0.4f else 1.4f
+      val midCorner = cellSize * if (style == QrDesignStyle.CLASSIC_ESPRESSO) 0.25f else 0.95f
+      val innerCorner = cellSize * if (style == QrDesignStyle.CLASSIC_ESPRESSO) 0.2f else 0.65f
+
+      canvas.drawRoundRect(RectF(left, top, left + size, top + size), outerCorner, outerCorner, outerPaint)
       canvas.drawRoundRect(
-        RectF(qrLeft - 22f, qrTop - 22f, qrLeft + qrBoxSize + 22f, qrTop + qrBoxSize + 22f),
-        28f,
-        28f,
-        paint
+        RectF(left + cellSize, top + cellSize, left + size - cellSize, top + size - cellSize),
+        midCorner,
+        midCorner,
+        bgPaint
+      )
+      canvas.drawRoundRect(
+        RectF(left + 2f * cellSize, top + 2f * cellSize, left + size - 2f * cellSize, top + size - 2f * cellSize),
+        innerCorner,
+        innerCorner,
+        innerPaint
       )
     }
 
-    val resolvedUrl = urlResolver(qr)
-    val matrix = encodeMatrix(resolvedUrl, 0)
-    val mWidth = matrix.width
-    val cellSize = qrBoxSize / mWidth.toFloat()
-    paint.style = Paint.Style.FILL
-    paint.color = qrInt
-    for (y in 0 until mWidth) {
-      for (x in 0 until mWidth) {
-        if (matrix.get(x, y)) {
-          canvas.drawRect(
-            qrLeft + x * cellSize,
-            qrTop + y * cellSize,
-            qrLeft + (x + 1) * cellSize + 0.5f,
-            qrTop + (y + 1) * cellSize + 0.5f,
-            paint
-          )
-        }
+    drawFinder(0, 0)
+    drawFinder(moduleCount - 7, 0)
+    drawFinder(0, moduleCount - 7)
+
+    if (drawEmblem) {
+      val cxPx = (centerModule + quietModules) * cellSize
+      val halfPx = emblemHalfModules * cellSize
+      val badgeRect = RectF(cxPx - halfPx, cxPx - halfPx, cxPx + halfPx, cxPx + halfPx)
+      val badgeCorner = halfPx * 0.42f
+
+      val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = style.qrBackgroundColor
+        this.style = Paint.Style.FILL
       }
+      canvas.drawRoundRect(badgeRect, badgeCorner, badgeCorner, pillBgPaint)
+
+      val innerInset = halfPx * 0.14f
+      val innerRect = RectF(
+        badgeRect.left + innerInset,
+        badgeRect.top + innerInset,
+        badgeRect.right - innerInset,
+        badgeRect.bottom - innerInset
+      )
+      val emblemFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = style.posterTopColor
+        this.style = Paint.Style.FILL
+      }
+      canvas.drawRoundRect(innerRect, badgeCorner * 0.78f, badgeCorner * 0.78f, emblemFill)
+
+      val emblemStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = style.accentColor
+        this.style = Paint.Style.STROKE
+        strokeWidth = (halfPx * 0.10f).coerceAtLeast(1.5f)
+      }
+      canvas.drawRoundRect(innerRect, badgeCorner * 0.78f, badgeCorner * 0.78f, emblemStroke)
+
+      val letterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = style.secondaryAccentColor
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+        textSize = (halfPx * 1.05f).coerceAtLeast(10f)
+      }
+      val baseline = cxPx - (letterPaint.descent() + letterPaint.ascent()) / 2f
+      canvas.drawText("E", cxPx, baseline, letterPaint)
     }
-
-    yCursor = qrTop + qrBoxSize + 72f
-
-    // Table Number Badge
-    if (design.showTableNumber) {
-      val badgeLabel = if (qr.qrType == "TABLE") "${qr.tableNumber} • ${qr.tableLabel}" else qr.tableLabel
-      paint.style = Paint.Style.FILL
-      paint.color = borderInt
-      val pillWidth = (badgeLabel.length * 22f + 80f).coerceIn(260f, widthPx - 120f)
-      val pillRect = RectF((widthPx - pillWidth) / 2f, yCursor - 42f, (widthPx + pillWidth) / 2f, yCursor + 18f)
-      canvas.drawRoundRect(pillRect, 30f, 30f, paint)
-      paint.color = android.graphics.Color.WHITE
-      paint.textSize = 30f
-      paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-      canvas.drawText(badgeLabel, widthPx / 2f, yCursor - 2f, paint)
-      yCursor += 58f
-    }
-
-    // Scan message & Footer
-    paint.color = primaryTextInt
-    paint.textSize = 24f
-    paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-    canvas.drawText(design.scanMessage.take(46), widthPx / 2f, yCursor, paint)
-    yCursor += 44f
-
-    paint.color = mutedTextInt
-    paint.textSize = 21f
-    paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-    canvas.drawText(design.footerText, widthPx / 2f, heightPx - 76f, paint)
-
-    paint.textSize = 16f
-    paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-    canvas.drawText(resolvedUrl.removePrefix("https://").removePrefix("http://"), widthPx / 2f, heightPx - 48f, paint)
 
     return bitmap
   }
 
-  fun generateQrSvgString(
-    qr: RestaurantQrCodeEntity,
-    design: QrDesignEntity,
-    urlResolver: (RestaurantQrCodeEntity) -> String = { it.qrUrl }
-  ): String {
-    val matrix = encodeMatrix(urlResolver(qr), 0)
-    val size = matrix.width
-    val qrAreaSize = 320
-    val cell = qrAreaSize.toDouble() / size.toDouble()
-    val qrOffsetX = 90.0
-    val qrOffsetY = 175.0
-    val tableText = if (qr.qrType == "TABLE") "${qr.tableNumber} - ${qr.tableLabel}" else qr.tableLabel
-    val safeName = escapeXml(design.restaurantDisplayName)
-    val safeHeader = escapeXml(design.headerText)
-    val safeMsg = escapeXml(design.scanMessage)
-    val safeFooter = escapeXml(design.footerText)
-    val safeTable = escapeXml(tableText)
-
-    return buildString {
-      appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
-      appendLine("""<svg xmlns="http://www.w3.org/2000/svg" width="500" height="680" viewBox="0 0 500 680">""")
-      appendLine("""  <rect x="0" y="0" width="500" height="680" rx="24" fill="${design.backgroundColorHex}" />""")
-      if (design.showBorder) {
-        appendLine("""  <rect x="16" y="16" width="468" height="648" rx="20" fill="none" stroke="${design.borderColorHex}" stroke-width="5" />""")
+  private fun generatePlainFallbackQrBitmap(url: String, sizePx: Int): Bitmap {
+    val hints = mapOf(
+      EncodeHintType.CHARACTER_SET to "UTF-8",
+      EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.H,
+      EncodeHintType.MARGIN to 2
+    )
+    val bitMatrix = QRCodeWriter().encode(url, com.google.zxing.BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
+    val width = bitMatrix.width
+    val height = bitMatrix.height
+    val pixels = IntArray(width * height)
+    val darkColor = Color.rgb(31, 22, 18)
+    for (y in 0 until height) {
+      val offset = y * width
+      for (x in 0 until width) {
+        pixels[offset + x] = if (bitMatrix[x, y]) darkColor else Color.WHITE
       }
-      appendLine("""  <text x="250" y="70" text-anchor="middle" font-family="sans-serif" font-size="22" font-weight="bold" fill="${design.borderColorHex}">$safeHeader</text>""")
-      appendLine("""  <text x="250" y="114" text-anchor="middle" font-family="sans-serif" font-size="24" font-weight="bold" fill="#252525">$safeName</text>""")
-      appendLine("""  <rect x="74" y="159" width="352" height="352" rx="16" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="2" />""")
-      for (y in 0 until size) {
-        for (x in 0 until size) {
-          if (matrix.get(x, y)) {
-            val px = String.format("%.2f", qrOffsetX + x * cell)
-            val py = String.format("%.2f", qrOffsetY + y * cell)
-            val ps = String.format("%.2f", cell + 0.15)
-            appendLine("""  <rect x="$px" y="$py" width="$ps" height="$ps" fill="${design.qrColorHex}" />""")
-          }
-        }
-      }
-      if (design.showTableNumber) {
-        appendLine("""  <rect x="115" y="534" width="270" height="42" rx="21" fill="${design.borderColorHex}" />""")
-        appendLine("""  <text x="250" y="561" text-anchor="middle" font-family="sans-serif" font-size="18" font-weight="bold" fill="#FFFFFF">$safeTable</text>""")
-      }
-      appendLine("""  <text x="250" y="608" text-anchor="middle" font-family="sans-serif" font-size="14" fill="#374151">$safeMsg</text>""")
-      appendLine("""  <text x="250" y="638" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="bold" fill="#6B7280">$safeFooter</text>""")
-      appendLine("""</svg>""")
+    }
+    return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+      setPixels(pixels, 0, width, 0, 0, width, height)
     }
   }
 
-  private fun escapeXml(input: String): String = input
-    .replace("&", "&amp;")
-    .replace("<", "&lt;")
-    .replace(">", "&gt;")
-    .replace("\"", "&quot;")
-
-  private fun exportDir(context: Context): File =
-    File(context.filesDir, "qr_exports").apply { if (!exists()) mkdirs() }
-
-  fun exportSingleQrPng(
-    context: Context,
-    qr: RestaurantQrCodeEntity,
-    design: QrDesignEntity,
-    urlResolver: (RestaurantQrCodeEntity) -> String = { it.qrUrl }
-  ): File {
-    val file = File(exportDir(context), "ELVORA_${qr.tableNumber}_${System.currentTimeMillis()}.png")
-    val bitmap = renderQrPosterBitmap(context, qr, design, urlResolver = urlResolver)
-    FileOutputStream(file).use { out ->
-      bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+  /**
+   * Decodes an in-memory QR Bitmap using ZXing QRCodeReader to confirm it is a 100% real scannable QR code.
+   */
+  fun verifyQrDecodable(bitmap: Bitmap): String? {
+    return try {
+      val w = bitmap.width
+      val h = bitmap.height
+      val pixels = IntArray(w * h)
+      bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+      val source = RGBLuminanceSource(w, h, pixels)
+      val binaryBitmap = BinaryBitmap(HybridBinarizer(source))
+      val hints = mapOf(
+        DecodeHintType.TRY_HARDER to true,
+        DecodeHintType.CHARACTER_SET to "UTF-8"
+      )
+      QRCodeReader().decode(binaryBitmap, hints)?.text
+    } catch (_: Exception) {
+      null
     }
-    bitmap.recycle()
-    return file
   }
 
-  fun exportSingleQrSvg(
-    context: Context,
-    qr: RestaurantQrCodeEntity,
-    design: QrDesignEntity,
-    urlResolver: (RestaurantQrCodeEntity) -> String = { it.qrUrl }
-  ): File {
-    val file = File(exportDir(context), "ELVORA_${qr.tableNumber}_${System.currentTimeMillis()}.svg")
-    file.writeText(generateQrSvgString(qr, design, urlResolver))
-    return file
+  fun createBrandedPosterBitmap(
+    qr: QrCodeEntity,
+    restaurantName: String,
+    widthPx: Int = 1080,
+    heightPx: Int = 1440,
+    style: QrDesignStyle = QrDesignStyle.ROYAL_GOLD
+  ): Bitmap {
+    val poster = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(poster)
+    drawPosterCard(
+      canvas = canvas,
+      left = 0f,
+      top = 0f,
+      cardWidth = widthPx.toFloat(),
+      cardHeight = heightPx.toFloat(),
+      qr = qr,
+      restaurantName = restaurantName,
+      drawOuterShadow = false,
+      style = style
+    )
+    return poster
   }
 
-  fun exportSingleQrPdf(
-    context: Context,
-    qr: RestaurantQrCodeEntity,
-    design: QrDesignEntity,
-    urlResolver: (RestaurantQrCodeEntity) -> String = { it.qrUrl }
-  ): File {
-    val file = File(exportDir(context), "ELVORA_${qr.tableNumber}_${System.currentTimeMillis()}.pdf")
-    val document = PdfDocument()
-    val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create() // A4 portrait
-    val page = document.startPage(pageInfo)
-    val poster = renderQrPosterBitmap(context, qr, design, 700, 960, urlResolver)
-    val dest = Rect(62, 60, 533, 780)
-    page.canvas.drawBitmap(poster, null, dest, null)
-    document.finishPage(page)
-    poster.recycle()
-    FileOutputStream(file).use { out -> document.writeTo(out) }
-    document.close()
-    return file
-  }
+  private fun drawPosterCard(
+    canvas: Canvas,
+    left: Float,
+    top: Float,
+    cardWidth: Float,
+    cardHeight: Float,
+    qr: QrCodeEntity,
+    restaurantName: String,
+    drawOuterShadow: Boolean = true,
+    style: QrDesignStyle = QrDesignStyle.ROYAL_GOLD
+  ) {
+    val softBorder = Color.rgb(228, 219, 206)
 
-  fun exportAllTablesA4Pdf(
-    context: Context,
-    qrCodes: List<RestaurantQrCodeEntity>,
-    design: QrDesignEntity,
-    urlResolver: (RestaurantQrCodeEntity) -> String = { it.qrUrl }
-  ): File {
-    val file = File(exportDir(context), "ELVORA_All_Table_QRs_A4_${System.currentTimeMillis()}.pdf")
-    val document = PdfDocument()
-    val pageW = 595
-    val pageH = 842
-    val cols = 2
-    val rows = 3
-    val perPage = cols * rows
-    val chunks = qrCodes.ifEmpty { emptyList() }.chunked(perPage)
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = style.cardSurfaceColor }
+    val cardRect = RectF(left, top, left + cardWidth, top + cardHeight)
+    val cornerRadius = cardWidth * 0.045f
+    canvas.drawRoundRect(cardRect, cornerRadius, cornerRadius, bgPaint)
 
-    val marginX = 28
-    val marginY = 34
-    val gapX = 16
-    val gapY = 16
-    val cardW = (pageW - marginX * 2 - gapX) / cols
-    val cardH = (pageH - marginY * 2 - gapY * (rows - 1)) / rows
-
-    chunks.forEachIndexed { pageIndex, pageItems ->
-      val pageInfo = PdfDocument.PageInfo.Builder(pageW, pageH, pageIndex + 1).create()
-      val page = document.startPage(pageInfo)
-      pageItems.forEachIndexed { idx, qr ->
-        val col = idx % cols
-        val row = idx / cols
-        val left = marginX + col * (cardW + gapX)
-        val top = marginY + row * (cardH + gapY)
-        val poster = renderQrPosterBitmap(context, qr, design, 540, 720, urlResolver)
-        page.canvas.drawBitmap(poster, null, Rect(left, top, left + cardW, top + cardH), null)
-        poster.recycle()
+    if (drawOuterShadow) {
+      val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = softBorder
+        this.style = Paint.Style.STROKE
+        strokeWidth = (cardWidth * 0.005f).coerceAtLeast(1.5f)
       }
-      document.finishPage(page)
+      canvas.drawRoundRect(cardRect, cornerRadius, cornerRadius, borderPaint)
     }
 
-    FileOutputStream(file).use { out -> document.writeTo(out) }
-    document.close()
-    return file
-  }
-
-  fun shareExportedFile(context: Context, file: File, mimeType: String, title: String) {
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    val intent = Intent(Intent.ACTION_SEND).apply {
-      type = mimeType
-      putExtra(Intent.EXTRA_STREAM, uri)
-      putExtra(Intent.EXTRA_SUBJECT, title)
-      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    context.startActivity(Intent.createChooser(intent, title))
-  }
-
-  fun printPdfFile(context: Context, jobName: String, pdfFile: File) {
-    val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
-    val adapter = object : PrintDocumentAdapter() {
-      override fun onLayout(
-        oldAttributes: PrintAttributes?,
-        newAttributes: PrintAttributes?,
-        cancellationSignal: CancellationSignal?,
-        callback: LayoutResultCallback?,
-        extras: android.os.Bundle?
-      ) {
-        if (cancellationSignal?.isCanceled == true) {
-          callback?.onLayoutCancelled()
-          return
-        }
-        val info = PrintDocumentInfo.Builder(pdfFile.name)
-          .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
-          .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
-          .build()
-        callback?.onLayoutFinished(info, true)
-      }
-
-      override fun onWrite(
-        pages: Array<out PageRange>?,
-        destination: ParcelFileDescriptor?,
-        cancellationSignal: CancellationSignal?,
-        callback: WriteResultCallback?
-      ) {
-        try {
-          FileInputStream(pdfFile).use { input ->
-            FileOutputStream(destination?.fileDescriptor).use { output ->
-              input.copyTo(output)
-            }
-          }
-          callback?.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
-        } catch (e: Exception) {
-          callback?.onWriteFailed(e.message)
-        }
-      }
-    }
-    printManager.print(jobName, adapter, PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build())
-  }
-}
-
-@Composable
-fun ScannableQrCodeCanvas(
-  content: String,
-  qrColorHex: String,
-  modifier: Modifier = Modifier
-) {
-  val cached = remember(content, qrColorHex) {
-    QrCodeGenerator.getCachedQrImageBitmap(content, qrColorHex)
-  }
-  val qrImageBitmap by produceState<ImageBitmap?>(initialValue = cached, key1 = content, key2 = qrColorHex) {
-    if (value == null) {
-      value = withContext(Dispatchers.Default) {
-        QrCodeGenerator.renderQrMatrixImageBitmap(content, qrColorHex)
-      }
-    }
-  }
-
-  Canvas(modifier = modifier) {
-    drawRect(color = Color.White, size = size)
-    val img = qrImageBitmap
-    if (img != null) {
-      drawImage(
-        image = img,
-        dstSize = IntSize(
-          width = size.width.roundToInt().coerceAtLeast(1),
-          height = size.height.roundToInt().coerceAtLeast(1)
-        ),
-        filterQuality = FilterQuality.None
+    // Luxury gradient header band
+    val headerHeight = cardHeight * 0.20f
+    val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      shader = LinearGradient(
+        left,
+        top,
+        left + cardWidth,
+        top + headerHeight,
+        style.posterTopColor,
+        style.posterBottomColor,
+        Shader.TileMode.CLAMP
       )
     }
+    val headerRect = RectF(left, top, left + cardWidth, top + headerHeight)
+    canvas.drawRoundRect(headerRect, cornerRadius, cornerRadius, headerPaint)
+    canvas.drawRect(left, top + headerHeight * 0.5f, left + cardWidth, top + headerHeight, headerPaint)
+
+    // Gold/accent bottom hairline under header
+    val accentLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = style.accentColor
+      strokeWidth = (cardHeight * 0.006f).coerceAtLeast(2f)
+    }
+    canvas.drawLine(left, top + headerHeight, left + cardWidth, top + headerHeight, accentLinePaint)
+
+    val cx = left + cardWidth / 2f
+    val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.WHITE
+      textAlign = Paint.Align.CENTER
+      typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+      textSize = (cardWidth * 0.064f).coerceIn(14f, 68f)
+    }
+    canvas.drawText(
+      restaurantName.trim().ifBlank { "ELVORA Cafe" }.take(28),
+      cx,
+      top + headerHeight * 0.47f,
+      titlePaint
+    )
+
+    val subtitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = style.secondaryAccentColor
+      textAlign = Paint.Align.CENTER
+      typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+      textSize = (cardWidth * 0.029f).coerceIn(7.5f, 32f)
+      letterSpacing = 0.08f
+    }
+    canvas.drawText("SCAN TO VIEW DIGITAL MENU & ORDER", cx, top + headerHeight * 0.76f, subtitlePaint)
+
+    // Table / Master Menu badge
+    val badgeTop = top + headerHeight + cardHeight * 0.042f
+    val badgeHeight = cardHeight * 0.068f
+    val badgeWidth = cardWidth * 0.72f
+    val badgeRect = RectF(cx - badgeWidth / 2f, badgeTop, cx + badgeWidth / 2f, badgeTop + badgeHeight)
+    val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = style.accentColor }
+    canvas.drawRoundRect(badgeRect, badgeHeight / 2f, badgeHeight / 2f, badgePaint)
+
+    val badgeLabel = if (qr.qrType == "TABLE") {
+      val tbl = qr.tableNumber.ifBlank { qr.tableName }
+      "TABLE $tbl • LINKED TO DIGITAL MENU"
+    } else {
+      "MASTER RESTAURANT DIGITAL MENU"
+    }
+    val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.WHITE
+      textAlign = Paint.Align.CENTER
+      typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+      textSize = (cardWidth * 0.032f).coerceIn(8f, 36f)
+    }
+    canvas.drawText(
+      badgeLabel.take(36),
+      cx,
+      badgeTop + badgeHeight * 0.63f,
+      badgeTextPaint
+    )
+
+    // Elevated White QR Frame with Accent Corners
+    val qrSize = (cardWidth * 0.56f).toInt().coerceAtLeast(120)
+    val qrLeft = cx - qrSize / 2f
+    val qrTop = badgeTop + badgeHeight + cardHeight * 0.042f
+    val pad = qrSize * 0.065f
+    val qrFrame = RectF(qrLeft - pad, qrTop - pad, qrLeft + qrSize + pad, qrTop + qrSize + pad)
+    val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    canvas.drawRoundRect(qrFrame, cornerRadius * 0.75f, cornerRadius * 0.75f, whitePaint)
+    val frameStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = style.accentColor
+      alpha = 180
+      this.style = Paint.Style.STROKE
+      strokeWidth = (cardWidth * 0.0055f).coerceAtLeast(1.5f)
+    }
+    canvas.drawRoundRect(qrFrame, cornerRadius * 0.75f, cornerRadius * 0.75f, frameStroke)
+
+    val qrBitmap = generateStyledQrBitmap(qr.targetUrl, qrSize, style = style, includeCenterEmblem = true)
+    canvas.drawBitmap(qrBitmap, qrLeft, qrTop, null)
+    qrBitmap.recycle()
+
+    // Footer text
+    val footY = qrTop + qrSize + pad + cardHeight * 0.052f
+    val footPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = style.bodyTextColor
+      textAlign = Paint.Align.CENTER
+      typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+      textSize = (cardWidth * 0.031f).coerceIn(8f, 34f)
+    }
+    val tableFooter = if (qr.qrType == "TABLE" && qr.area.isNotBlank()) {
+      "${qr.tableName.ifBlank { qr.tableNumber }} • ${qr.area} • No App Required"
+    } else {
+      "Opens directly in Chrome or Safari • No App Required"
+    }
+    canvas.drawText(tableFooter.take(54), cx, footY, footPaint)
+
+    val urlPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = style.mutedTextColor
+      textAlign = Paint.Align.CENTER
+      textSize = (cardWidth * 0.022f).coerceIn(6.5f, 24f)
+    }
+    val displayUrl = qr.targetUrl.take(66) + if (qr.targetUrl.length > 66) "..." else ""
+    canvas.drawText(displayUrl, cx, footY + cardHeight * 0.036f, urlPaint)
+  }
+
+  suspend fun exportQrPng(
+    context: Context,
+    qr: QrCodeEntity,
+    restaurantName: String,
+    style: QrDesignStyle = QrDesignStyle.ROYAL_GOLD
+  ): QrExportResult = withContext(Dispatchers.IO) {
+    val exportDir = File(context.filesDir, "qr_exports").apply { if (!exists()) mkdirs() }
+    val safeTag = qr.qrToken.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+    val file = File(exportDir, "ELVORA_QR_${safeTag}.png")
+
+    val poster = createBrandedPosterBitmap(qr, restaurantName, style = style)
+    FileOutputStream(file).use { out ->
+      poster.compress(Bitmap.CompressFormat.PNG, 100, out)
+    }
+    poster.recycle()
+
+    val publicPath = saveCopyToDownloads(context, file, file.name, "image/png")
+    QrExportResult(internalFile = file, downloadsDisplayPath = publicPath)
+  }
+
+  suspend fun exportQrPdf(
+    context: Context,
+    qrList: List<QrCodeEntity>,
+    restaurantName: String,
+    filePrefix: String = "ELVORA_QR_Menu",
+    style: QrDesignStyle = QrDesignStyle.ROYAL_GOLD
+  ): QrExportResult = withContext(Dispatchers.IO) {
+    require(qrList.isNotEmpty()) { "At least one QR code is required for PDF export." }
+    val exportDir = File(context.filesDir, "qr_exports").apply { if (!exists()) mkdirs() }
+    val safePrefix = filePrefix.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+    val file = File(exportDir, "${safePrefix}_${System.currentTimeMillis()}.pdf")
+
+    val pdf = PdfDocument()
+    val pageWidth = 595 // A4 width in PostScript points
+    val pageHeight = 842
+    var generatedViaFallback = false
+
+    try {
+      if (qrList.size == 1) {
+        val page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create())
+        drawPosterCard(
+          canvas = page.canvas,
+          left = 36f,
+          top = 42f,
+          cardWidth = pageWidth - 72f,
+          cardHeight = pageHeight - 84f,
+          qr = qrList.first(),
+          restaurantName = restaurantName,
+          drawOuterShadow = true,
+          style = style
+        )
+        pdf.finishPage(page)
+      } else {
+        val chunks = qrList.chunked(4)
+        chunks.forEachIndexed { pageIndex, chunk ->
+          val page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageIndex + 1).create())
+          val marginX = 28f
+          val marginY = 30f
+          val gap = 16f
+          val cellW = (pageWidth - marginX * 2 - gap) / 2f
+          val cellH = (pageHeight - marginY * 2 - gap) / 2f
+
+          chunk.forEachIndexed { idx, qr ->
+            val col = idx % 2
+            val row = idx / 2
+            val x = marginX + col * (cellW + gap)
+            val y = marginY + row * (cellH + gap)
+            drawPosterCard(
+              canvas = page.canvas,
+              left = x,
+              top = y,
+              cardWidth = cellW,
+              cardHeight = cellH,
+              qr = qr,
+              restaurantName = restaurantName,
+              drawOuterShadow = true,
+              style = style
+            )
+          }
+          pdf.finishPage(page)
+        }
+      }
+
+      FileOutputStream(file).use { out ->
+        pdf.writeTo(out)
+      }
+    } catch (_: IllegalStateException) {
+      generatedViaFallback = true
+    } finally {
+      runCatching { pdf.close() }
+    }
+
+    if (generatedViaFallback) {
+      writeFallbackRasterPdf(file, qrList, restaurantName, pageWidth, pageHeight, style)
+    }
+
+    val publicPath = saveCopyToDownloads(context, file, file.name, "application/pdf")
+    QrExportResult(internalFile = file, downloadsDisplayPath = publicPath)
+  }
+
+  private fun writeFallbackRasterPdf(
+    file: File,
+    qrList: List<QrCodeEntity>,
+    restaurantName: String,
+    pageWidth: Int,
+    pageHeight: Int,
+    style: QrDesignStyle = QrDesignStyle.ROYAL_GOLD
+  ) {
+    val chunks = if (qrList.size == 1) listOf(qrList) else qrList.chunked(4)
+    val pageImages = chunks.map { chunk ->
+      val scale = 2
+      val bmp = Bitmap.createBitmap(pageWidth * scale, pageHeight * scale, Bitmap.Config.ARGB_8888)
+      val canvas = Canvas(bmp)
+      canvas.drawColor(Color.WHITE)
+      if (chunk.size == 1 && qrList.size == 1) {
+        drawPosterCard(
+          canvas = canvas,
+          left = 36f * scale,
+          top = 42f * scale,
+          cardWidth = (pageWidth - 72f) * scale,
+          cardHeight = (pageHeight - 84f) * scale,
+          qr = chunk.first(),
+          restaurantName = restaurantName,
+          drawOuterShadow = true,
+          style = style
+        )
+      } else {
+        val marginX = 28f * scale
+        val marginY = 30f * scale
+        val gap = 16f * scale
+        val cellW = ((pageWidth * scale) - marginX * 2 - gap) / 2f
+        val cellH = ((pageHeight * scale) - marginY * 2 - gap) / 2f
+        chunk.forEachIndexed { idx, qr ->
+          val col = idx % 2
+          val row = idx / 2
+          drawPosterCard(
+            canvas = canvas,
+            left = marginX + col * (cellW + gap),
+            top = marginY + row * (cellH + gap),
+            cardWidth = cellW,
+            cardHeight = cellH,
+            qr = qr,
+            restaurantName = restaurantName,
+            drawOuterShadow = true,
+            style = style
+          )
+        }
+      }
+      val baos = java.io.ByteArrayOutputStream()
+      bmp.compress(Bitmap.CompressFormat.JPEG, 92, baos)
+      val w = bmp.width
+      val h = bmp.height
+      bmp.recycle()
+      Triple(baos.toByteArray(), w, h)
+    }
+
+    // Build standards-compliant PDF 1.4 with DCTDecode image streams
+    val pdfBytes = java.io.ByteArrayOutputStream()
+    val offsets = mutableListOf<Int>()
+    fun writeAscii(s: String) = pdfBytes.write(s.toByteArray(Charsets.US_ASCII))
+    fun addObj(id: Int, writeBody: () -> Unit) {
+      while (offsets.size < id) offsets.add(0)
+      offsets[id - 1] = pdfBytes.size()
+      writeAscii("$id 0 obj\n")
+      writeBody()
+      writeAscii("\nendobj\n")
+    }
+
+    writeAscii("%PDF-1.4\n")
+    val pageObjIds = mutableListOf<Int>()
+    var nextId = 3
+    val pendingPages = pageImages.map { triple ->
+      val pageId = nextId++
+      val contentId = nextId++
+      val imgId = nextId++
+      pageObjIds.add(pageId)
+      Triple(triple, Triple(pageId, contentId, imgId), Unit)
+    }
+
+    addObj(1) { writeAscii("<< /Type /Catalog /Pages 2 0 R >>") }
+    addObj(2) {
+      val kids = pageObjIds.joinToString(" ") { "$it 0 R" }
+      writeAscii("<< /Type /Pages /Kids [$kids] /Count ${pageObjIds.size} >>")
+    }
+
+    pendingPages.forEach { (imgTriple, ids, _) ->
+      val (jpegBytes, imgW, imgH) = imgTriple
+      val (pageId, contentId, imgId) = ids
+      val streamText = "q\n$pageWidth 0 0 $pageHeight 0 0 cm\n/Im1 Do\nQ\n"
+      val streamBytes = streamText.toByteArray(Charsets.US_ASCII)
+
+      addObj(pageId) {
+        writeAscii(
+          "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $pageWidth $pageHeight] " +
+            "/Resources << /XObject << /Im1 $imgId 0 R >> >> /Contents $contentId 0 R >>"
+        )
+      }
+      addObj(contentId) {
+        writeAscii("<< /Length ${streamBytes.size} >>\nstream\n")
+        pdfBytes.write(streamBytes)
+        writeAscii("endstream")
+      }
+      addObj(imgId) {
+        writeAscii(
+          "<< /Type /XObject /Subtype /Image /Width $imgW /Height $imgH " +
+            "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode " +
+            "/Length ${jpegBytes.size} >>\nstream\n"
+        )
+        pdfBytes.write(jpegBytes)
+        writeAscii("\nendstream")
+      }
+    }
+
+    val xrefOffset = pdfBytes.size()
+    val totalObjects = offsets.size + 1
+    writeAscii("xref\n0 $totalObjects\n0000000000 65535 f \n")
+    offsets.forEach { off ->
+      writeAscii("%010d 00000 n \n".format(off))
+    }
+    writeAscii("trailer\n<< /Size $totalObjects /Root 1 0 R >>\nstartxref\n$xrefOffset\n%%EOF\n")
+
+    FileOutputStream(file).use { out ->
+      out.write(pdfBytes.toByteArray())
+    }
+  }
+
+  private fun saveCopyToDownloads(
+    context: Context,
+    sourceFile: File,
+    displayName: String,
+    mimeType: String
+  ): String {
+    return try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val values = ContentValues().apply {
+          put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+          put(MediaStore.Downloads.MIME_TYPE, mimeType)
+          put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/ELVORA_QR")
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        if (uri != null) {
+          resolver.openOutputStream(uri)?.use { out ->
+            sourceFile.inputStream().use { input -> input.copyTo(out) }
+          }
+          "Downloads/ELVORA_QR/$displayName"
+        } else {
+          sourceFile.absolutePath
+        }
+      } else {
+        sourceFile.absolutePath
+      }
+    } catch (_: Exception) {
+      sourceFile.absolutePath
+    }
+  }
+
+  fun shareExportedFile(context: Context, file: File, mimeType: String, chooserTitle: String) {
+    val contentUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val intent = Intent(Intent.ACTION_SEND).apply {
+      type = mimeType
+      putExtra(Intent.EXTRA_STREAM, contentUri)
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(intent, chooserTitle))
   }
 }

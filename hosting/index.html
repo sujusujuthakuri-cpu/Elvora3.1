@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#2D1911" />
+  <title>ELVORA Digital Menu</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Loading View -->
+    <div id="loading-view" class="state-screen">
+      <div class="spinner" aria-hidden="true"></div>
+      <p class="state-title">Opening Digital Menu...</p>
+      <p class="state-sub">Fetching fresh dishes, offers, and live availability.</p>
+    </div>
+
+    <!-- Root Portal View (when visited without ?r=restaurantToken) -->
+    <div id="portal-view" class="state-screen hidden">
+      <div class="portal-card">
+        <span class="portal-badge">ELVORA DIGITAL MENU</span>
+        <h1 class="state-title">Welcome to ELVORA QR Ordering</h1>
+        <p class="state-sub">
+          Scan any table or cafe counter QR code with your phone camera to browse dishes and place orders directly in your mobile browser.
+        </p>
+        <form id="portal-token-form" class="portal-form">
+          <label for="portal-token-input" class="portal-label">Have a Cafe Menu Code?</label>
+          <div class="portal-input-row">
+            <input id="portal-token-input" type="text" placeholder="e.g. elvora-ktm-01" autocomplete="off" required />
+            <button type="submit" class="btn-primary">Open Menu</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Error / Deactivated QR View -->
+    <div id="error-view" class="state-screen hidden" role="alert">
+      <div class="state-icon-badge error">!</div>
+      <h1 id="error-title" class="state-title">Menu Unavailable</h1>
+      <p id="error-message" class="state-sub"></p>
+      <button id="retry-load-btn" class="btn-secondary hidden" type="button">Try Again</button>
+    </div>
+
+    <!-- Main Digital Menu Experience -->
+    <main id="menu-view" class="hidden">
+      <!-- Restaurant Hero Branding -->
+      <header class="hero-card">
+        <img class="hero-bg" src="./assets/cafe_cover.svg" alt="" />
+        <div class="hero-overlay"></div>
+        <div class="hero-content">
+          <div class="hero-top-row">
+            <span class="brand-chip">ELVORA QR MENU</span>
+            <span id="table-status-pill" class="table-pill">General Menu</span>
+          </div>
+          <h1 id="restaurant-name" class="restaurant-title">Loading Cafe...</h1>
+          <p id="restaurant-meta" class="restaurant-subtitle"></p>
+          <div class="hero-actions">
+            <a id="call-link" class="hero-action-chip hidden" href="#" rel="noopener">Call Cafe</a>
+            <a id="map-link" class="hero-action-chip hidden" href="#" target="_blank" rel="noopener">Directions</a>
+            <button id="track-last-order-btn" class="hero-action-chip accent hidden" type="button">Track Active Order</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Sticky Search & Filters -->
+      <section class="sticky-controls" aria-label="Search and filter menu">
+        <div class="search-box">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.35-4.35"></path>
+          </svg>
+          <input id="search-input" type="search" placeholder="Search dishes, coffee, momos, combos..." autocomplete="off" />
+          <button id="clear-search-btn" class="icon-clear hidden" type="button" aria-label="Clear search">&times;</button>
+        </div>
+
+        <div class="filter-chips" id="filter-chips">
+          <button class="chip active" data-filter="ALL" type="button">All</button>
+          <button class="chip" data-filter="POPULAR" type="button">Popular</button>
+          <button class="chip" data-filter="OFFERS" type="button">Combos &amp; Offers</button>
+          <button class="chip" data-filter="VEG" type="button">Veg Only</button>
+          <button class="chip" data-filter="AVAILABLE" type="button">Available Now</button>
+        </div>
+
+        <div class="category-tabs" id="category-tabs" role="tablist"></div>
+      </section>
+
+      <!-- Popular & Recommended Spotlight -->
+      <section id="featured-section" class="featured-section hidden">
+        <div class="section-header">
+          <h2>Popular &amp; Chef Specials</h2>
+          <span class="section-tag">Customer Favorites</span>
+        </div>
+        <div id="featured-scroller" class="featured-scroller"></div>
+      </section>
+
+      <!-- Categorized Full Menu -->
+      <section class="menu-list-section">
+        <div id="menu-sections-container"></div>
+        <div id="empty-filter-state" class="empty-state hidden">
+          <p class="empty-title">No dishes match your filter</p>
+          <p class="empty-sub">Try clearing the search text or switching back to All items.</p>
+          <button id="reset-filters-btn" class="btn-secondary" type="button">Reset Filters</button>
+        </div>
+      </section>
+
+      <footer class="web-footer">
+        <p>Direct Browser Ordering &bull; No App Download Required</p>
+        <p class="footer-brand">Powered by ELVORA Menu System</p>
+      </footer>
+    </main>
+
+    <!-- Floating Bottom Cart Bar -->
+    <div id="floating-cart-bar" class="floating-cart-bar hidden">
+      <button id="open-cart-btn" class="floating-cart-btn" type="button">
+        <div class="cart-btn-left">
+          <span id="cart-count-badge" class="cart-count-badge">0</span>
+          <div>
+            <div class="cart-btn-label">View Order</div>
+            <div id="cart-table-hint" class="cart-btn-sub">Tap to review &amp; place order</div>
+          </div>
+        </div>
+        <div id="cart-total-preview" class="cart-btn-price">Rs. 0</div>
+      </button>
+    </div>
+
+    <!-- Dish Customization Modal -->
+    <div id="item-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-item-name">
+      <div class="modal-sheet">
+        <button id="close-item-modal" class="modal-close-btn" type="button" aria-label="Close dish details">&times;</button>
+        <div class="modal-hero-img-wrap">
+          <img id="modal-item-img" src="./assets/dish_momo.svg" alt="" />
+          <span id="modal-item-offer" class="offer-ribbon hidden"></span>
+        </div>
+        <div class="modal-body">
+          <div class="modal-title-row">
+            <span id="modal-veg-indicator" class="veg-dot veg"></span>
+            <h2 id="modal-item-name"></h2>
+          </div>
+          <p id="modal-item-desc" class="modal-desc"></p>
+          <div id="modal-price-line" class="modal-price-line"></div>
+
+          <div id="modal-options-container" class="modal-options-container"></div>
+
+          <div class="field-group">
+            <label for="modal-item-notes">Kitchen Note for This Dish (Optional)</label>
+            <input id="modal-item-notes" type="text" maxlength="120" placeholder="e.g. Less oil, no cilantro, extra hot" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <div class="qty-stepper">
+            <button id="modal-qty-dec" type="button" aria-label="Decrease quantity">-</button>
+            <span id="modal-qty-val">1</span>
+            <button id="modal-qty-inc" type="button" aria-label="Increase quantity">+</button>
+          </div>
+          <button id="modal-add-btn" class="btn-primary flex-1" type="button">Add to Order</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Cart & Checkout Sheet -->
+    <div id="cart-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cart-sheet-title">
+      <div class="modal-sheet tall">
+        <div class="sheet-header">
+          <h2 id="cart-sheet-title">Your Order Cart</h2>
+          <button id="close-cart-modal" class="sheet-close" type="button" aria-label="Close cart">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div id="cart-items-list" class="cart-items-list"></div>
+
+          <div class="checkout-card">
+            <h3>Table &amp; Customer Details</h3>
+            <div class="field-group">
+              <label for="checkout-table-select">Service / Table *</label>
+              <select id="checkout-table-select"></select>
+              <p id="checkout-table-locked-note" class="helper-note hidden">Table automatically locked from your scanned table QR.</p>
+            </div>
+            <div class="two-col-fields">
+              <div class="field-group">
+                <label for="checkout-customer-name">Your Name</label>
+                <input id="checkout-customer-name" type="text" maxlength="60" placeholder="Guest Name" />
+              </div>
+              <div class="field-group">
+                <label for="checkout-customer-phone">Phone (Optional)</label>
+                <input id="checkout-customer-phone" type="tel" maxlength="25" placeholder="98XXXXXXXX" />
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="checkout-payment-method">Payment Preference</label>
+              <select id="checkout-payment-method">
+                <option value="Pay at Counter">Pay at Counter</option>
+                <option value="Cash on Table">Cash on Table</option>
+                <option value="Scan QR at Table">Scan Bank/Wallet QR at Table</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="checkout-special-notes">Order Instructions (Optional)</label>
+              <textarea id="checkout-special-notes" rows="2" maxlength="250" placeholder="Allergies, cutlery request, serve drinks first..."></textarea>
+            </div>
+          </div>
+
+          <div class="totals-card">
+            <div class="total-row"><span>Subtotal</span><span id="summary-subtotal">Rs. 0</span></div>
+            <div class="total-row"><span id="summary-tax-label">Tax</span><span id="summary-tax">Rs. 0</span></div>
+            <div class="total-row grand"><span>Grand Total</span><span id="summary-grand">Rs. 0</span></div>
+          </div>
+          <p id="checkout-error-msg" class="checkout-error hidden" role="alert"></p>
+        </div>
+        <div class="modal-footer">
+          <button id="submit-order-btn" class="btn-primary full" type="button">Place Order Now</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Order Confirmation & Tracking View -->
+    <div id="tracker-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tracker-title">
+      <div class="modal-sheet tall">
+        <div class="sheet-header">
+          <h2 id="tracker-title">Live Order Status</h2>
+          <button id="close-tracker-modal" class="sheet-close" type="button" aria-label="Close tracker">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="order-ref-banner">
+            <span class="ref-label">Order Reference Number</span>
+            <strong id="tracker-order-number" class="ref-number">ELV-QR-0000</strong>
+            <span id="tracker-table-label" class="ref-table">Table --</span>
+          </div>
+
+          <div id="tracker-status-pill" class="live-status-pill pending">Pending Restaurant Confirmation</div>
+          <p id="tracker-status-desc" class="tracker-desc"></p>
+          <p id="tracker-prep-eta" class="tracker-eta hidden"></p>
+
+          <ol class="status-timeline" id="tracker-timeline">
+            <li data-step="Pending"><span>Order Received</span><small>Sent straight to counter</small></li>
+            <li data-step="Accepted"><span>Accepted</span><small>Confirmed by cafe team</small></li>
+            <li data-step="Preparing"><span>Preparing</span><small>Freshly cooked in kitchen</small></li>
+            <li data-step="Ready"><span>Ready</span><small>On its way / ready to serve</small></li>
+            <li data-step="Completed"><span>Completed</span><small>Served &amp; completed</small></li>
+          </ol>
+
+          <div class="tracker-items-box">
+            <h3>Order Summary</h3>
+            <ul id="tracker-items-list"></ul>
+            <div class="tracker-total-line">
+              <span>Total</span>
+              <strong id="tracker-grand-total">Rs. 0</strong>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button id="order-more-btn" class="btn-secondary full" type="button">Back to Menu &amp; Order More</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

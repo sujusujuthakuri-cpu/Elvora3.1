@@ -6,7 +6,6 @@ import com.example.audio.ElvoraSoundNotificationEngine
 import com.example.audio.ElvoraSystemNotificationHelper
 import com.example.audio.OrderNotificationFormatter
 import com.example.audio.SoundSettingsState
-import com.example.data.CustomerOrderEntity
 import com.example.data.OrderEntity
 import com.example.ui.viewmodel.NotificationAlertsSummary
 import org.junit.Assert.*
@@ -24,11 +23,11 @@ class OrderNotificationSoundUnitTest {
     val newTitle = OrderNotificationFormatter.formatNotificationTitle(
       isCompletion = false,
       tableNumber = "T-03",
-      orderNumber = "QR-103"
+      orderNumber = "ORD-103"
     )
     assertTrue(newTitle.contains("ELVORA"))
     assertTrue(newTitle.contains("T-03"))
-    assertTrue(newTitle.contains("QR-103"))
+    assertTrue(newTitle.contains("ORD-103"))
 
     val newBody = OrderNotificationFormatter.formatNotificationBody(
       isCompletion = false,
@@ -72,22 +71,18 @@ class OrderNotificationSoundUnitTest {
   }
 
   @Test
-  fun `notification alerts summary holds table number and food summaries for qr and pos orders`() {
-    val qrOrder = CustomerOrderEntity(
+  fun `notification alerts summary holds table number and food summaries for pos orders`() {
+    val delayedOrder = OrderEntity(
       id = 42L,
-      orderNumber = "QR-3042",
-      submissionKey = "key-42",
       restaurantId = 1L,
-      sessionId = 10L,
-      tableId = 3L,
-      tableNumber = "T-03",
+      orderNumber = "ORD-3042",
       orderType = "Dine-in",
+      tableName = "T-03 • Table 3",
       customerName = "Aarav",
-      subtotal = 663.72,
-      taxAmount = 86.28,
-      grandTotal = 750.0,
-      paymentMethod = "Pay at Table",
-      status = "Order Placed"
+      itemsSummary = "2x Chicken MoMo, 1x Masala Chai",
+      totalAmount = 750.0,
+      status = "Active",
+      paymentMethod = "Pay at Table"
     )
     val posOrder = OrderEntity(
       id = 15L,
@@ -102,13 +97,12 @@ class OrderNotificationSoundUnitTest {
       paymentMethod = "Cash"
     )
     val summary = NotificationAlertsSummary(
-      newQrOrders = listOf(qrOrder),
-      newQrOrderItemSummaries = mapOf(42L to "2x Chicken MoMo, 1x Masala Chai"),
+      delayedOrders = listOf(delayedOrder),
       activePosOrders = listOf(posOrder),
       totalCount = 2
     )
-    assertEquals("T-03", summary.newQrOrders.first().tableNumber)
-    assertEquals("2x Chicken MoMo, 1x Masala Chai", summary.newQrOrderItemSummaries[42L])
+    assertEquals("T-03 • Table 3", summary.delayedOrders.first().tableName)
+    assertEquals("2x Chicken MoMo, 1x Masala Chai", summary.delayedOrders.first().itemsSummary)
     assertEquals("T-05 • Table 5", summary.activePosOrders.first().tableName)
     assertEquals("2x Chicken Burger, 1x Peach Iced Tea", summary.activePosOrders.first().itemsSummary)
     assertEquals(2, summary.totalCount)
@@ -136,7 +130,7 @@ class OrderNotificationSoundUnitTest {
       context = context,
       eventType = "New Order",
       tableNumber = "Table 4",
-      orderNumber = "QR-4012",
+      orderNumber = "ORD-4012",
       itemsSummary = "2x Chicken MoMo, 1x Cold Coffee",
       settings = settings
     )

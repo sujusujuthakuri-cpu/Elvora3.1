@@ -125,7 +125,11 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
   val liveGreeting = rememberLiveTimeGreeting()
 
   LazyColumn(
-    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp),
+    modifier = Modifier
+      .fillMaxSize()
+      .background(MaterialTheme.colorScheme.background)
+      .padding(16.dp)
+      .testTag("dashboard_lazy_column"),
     verticalArrangement = Arrangement.spacedBy(16.dp)
   ) {
     // Personalized Greeting & Workspace Banner
@@ -575,11 +579,7 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
                   modifier = Modifier
                     .width(235.dp)
                     .clickable {
-                      if (liveOrder.orderNumber.startsWith("QR-")) {
-                        viewModel.navigateTo(ElvoraScreen.QrMenuManager)
-                      } else {
-                        viewModel.navigateTo(ElvoraScreen.KDS)
-                      }
+                      viewModel.navigateTo(ElvoraScreen.KDS)
                     },
                   shape = RoundedCornerShape(12.dp),
                   colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -815,8 +815,17 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
             }
           }
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            QuickLinkCard(modifier = Modifier.weight(1f), title = "QR Menu & Codes", icon = Icons.Default.QrCode2, color = ElvoraPrimary) {
-              viewModel.navigateTo(ElvoraScreen.QrMenuManager)
+            QuickLinkCard(modifier = Modifier.weight(1f), title = "QR Menu & Ordering", icon = Icons.Default.QrCode2, color = ElvoraPrimary) {
+              viewModel.selectedQrTableNumberFilter = null
+              viewModel.navigateTo(ElvoraScreen.QrMenuHub)
+            }
+            QuickLinkCard(modifier = Modifier.weight(1f), title = "Preview QR Menu", icon = Icons.Default.PhoneAndroid, color = ElvoraGold) {
+              viewModel.navigateTo(ElvoraScreen.CustomerMenuPreview)
+            }
+          }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            QuickLinkCard(modifier = Modifier.weight(1f), title = "Order Chimes & Sound", icon = Icons.Default.NotificationsActive, color = ElvoraPrimary) {
+              viewModel.navigateTo(ElvoraScreen.SoundSettings)
             }
             QuickLinkCard(modifier = Modifier.weight(1f), title = "Settings & Config", icon = Icons.Default.Settings, color = ElvoraCharcoal) {
               viewModel.navigateTo(ElvoraScreen.Settings)
