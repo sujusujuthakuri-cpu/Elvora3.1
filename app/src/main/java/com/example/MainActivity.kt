@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
             "Support" -> viewModel.navigateTo(ElvoraScreen.Support)
             "Profile" -> viewModel.navigateTo(ElvoraScreen.Profile)
             "Subscription" -> viewModel.navigateTo(ElvoraScreen.Subscription)
+            "MultiDeviceShare" -> viewModel.navigateTo(ElvoraScreen.MultiDeviceShare)
             "AddIncome" -> showQuickIncomeDialog = true
             "AddExpense" -> showQuickExpenseDialog = true
             "AddPurchase" -> showQuickPurchaseDialog = true
@@ -199,6 +200,7 @@ class MainActivity : ComponentActivity() {
                   is ElvoraScreen.Subscription -> "My Subscription"
                   is ElvoraScreen.QrMenuHub -> "QR Digital Menu & Ordering"
                   is ElvoraScreen.CustomerMenuPreview -> "Customer Menu Preview"
+                  is ElvoraScreen.MultiDeviceShare -> "Multi-Device Access & Share"
                 }
 
               val isRootTab =
@@ -316,6 +318,7 @@ class MainActivity : ComponentActivity() {
                     is ElvoraScreen.Subscription -> SubscriptionManagementScreen(viewModel)
                     is ElvoraScreen.QrMenuHub -> QrMenuHubScreen(viewModel)
                     is ElvoraScreen.CustomerMenuPreview -> CustomerMenuPreviewScreen(viewModel)
+                    is ElvoraScreen.MultiDeviceShare -> MultiDeviceShareScreen(viewModel)
                   }
                 }
 

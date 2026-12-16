@@ -863,7 +863,7 @@ class ElvoraRepository(
   suspend fun updateOrder(order: OrderEntity) = dao.updateOrder(order)
   suspend fun deleteOrder(order: OrderEntity) = dao.deleteOrder(order)
 
-  suspend fun insertInventory(item: InventoryItemEntity) = dao.insertInventory(item)
+  suspend fun insertInventory(item: InventoryItemEntity): Long = dao.insertInventory(item)
   suspend fun updateInventory(item: InventoryItemEntity) = dao.updateInventory(item)
   suspend fun deleteInventory(item: InventoryItemEntity) = dao.deleteInventory(item)
 
@@ -872,14 +872,14 @@ class ElvoraRepository(
 
   suspend fun insertShiftClosing(closing: ShiftClosingEntity) = dao.insertShiftClosing(closing)
   suspend fun insertWasteRecord(waste: WasteRecordEntity) = dao.insertWasteRecord(waste)
-  suspend fun insertTransaction(tx: TransactionEntity) = dao.insertTransaction(tx)
+  suspend fun insertTransaction(tx: TransactionEntity): Long = dao.insertTransaction(tx)
   suspend fun deleteTransaction(tx: TransactionEntity) = dao.deleteTransaction(tx)
 
-  suspend fun insertCustomer(customer: CustomerEntity) = dao.insertCustomer(customer)
+  suspend fun insertCustomer(customer: CustomerEntity): Long = dao.insertCustomer(customer)
   suspend fun updateCustomer(customer: CustomerEntity) = dao.updateCustomer(customer)
   suspend fun deleteCustomer(customer: CustomerEntity) = dao.deleteCustomer(customer)
 
-  suspend fun insertStaff(staff: StaffEntity) = dao.insertStaff(staff)
+  suspend fun insertStaff(staff: StaffEntity): Long = dao.insertStaff(staff)
   suspend fun updateStaff(staff: StaffEntity) = dao.updateStaff(staff)
   suspend fun deleteStaff(staff: StaffEntity) = dao.deleteStaff(staff)
 

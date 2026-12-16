@@ -7,11 +7,16 @@ server {
     index index.html;
 
     gzip on;
-    gzip_types text/plain text/css application/javascript image/svg+xml application/json;
+    gzip_types text/plain text/css application/javascript image/svg+xml application/json application/manifest+json;
 
     location /assets/ {
         expires 7d;
         add_header Cache-Control "public, immutable";
+    }
+
+    location = /manifest.webmanifest {
+        default_type application/manifest+json;
+        add_header Cache-Control "public, max-age=3600";
     }
 
     location ~* \.(?:js|css)$ {
@@ -19,8 +24,18 @@ server {
         add_header Cache-Control "public, max-age=3600";
     }
 
+    location = /manage {
+        try_files /manage.html =404;
+        add_header Cache-Control "no-cache";
+    }
+
+    location /manage/ {
+        try_files $uri /manage.html =404;
+        add_header Cache-Control "no-cache";
+    }
+
     location / {
-        try_files $uri $uri/ /index.html;
+        try_files $uri $uri/ $uri.html /index.html;
         add_header Cache-Control "no-cache";
     }
 }

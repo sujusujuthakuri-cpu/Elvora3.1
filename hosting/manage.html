@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#2D1911" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>ELVORA — Multi-Device Cafe Management Platform</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./assets/elvora_logo.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./manage.css" />
+</head>
+<body>
+  <!-- Toast Feedback -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Loading Gate -->
+  <section id="auth-loading" class="gate-screen">
+    <div class="spinner" aria-hidden="true"></div>
+    <h1 class="gate-title">Connecting to ELVORA Cloud...</h1>
+    <p class="gate-sub">Verifying encrypted session and live database connection.</p>
+  </section>
+
+  <!-- Authentication Gate (Login / Sign-up) -->
+  <section id="auth-screen" class="gate-screen hidden">
+    <div class="auth-card">
+      <div class="auth-brand-head">
+        <img src="./assets/elvora_logo.svg" alt="ELVORA Logo" class="auth-logo" />
+        <div>
+          <span class="badge-pill">ELVORA CLOUD PLATFORM</span>
+          <h1 class="auth-title">Multi-Device Cafe Portal</h1>
+        </div>
+      </div>
+      <p class="auth-desc">
+        Sign in from any Android, iPhone, iPad, or desktop browser. Changes sync instantaneously with your ELVORA POS app.
+      </p>
+
+      <div id="auth-workspace-hint" class="info-banner hidden">
+        Requested workspace: <strong id="auth-requested-token"></strong>. Sign in with your Owner or authorized staff email to continue.
+      </div>
+
+      <button id="google-signin-btn" class="btn-google" type="button">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+          <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.24 1.25-.96 2.31-2.04 3.02l3.3 2.56c1.93-1.78 3.04-4.4 3.04-7.5 0-.72-.06-1.42-.18-2.08H12z"/>
+          <path fill="#34A853" d="M12 22c2.7 0 4.96-.9 6.62-2.42l-3.3-2.56c-.91.61-2.08.98-3.32.98-2.55 0-4.71-1.72-5.48-4.03l-3.41 2.63C4.76 19.86 8.12 22 12 22z"/>
+          <path fill="#FBBC05" d="M6.52 13.97A5.96 5.96 0 0 1 6.2 12c0-.68.12-1.35.32-1.97L3.11 7.4A9.96 9.96 0 0 0 2 12c0 1.61.39 3.13 1.11 4.6l3.41-2.63z"/>
+          <path fill="#4285F4" d="M12 5.98c1.47 0 2.79.51 3.83 1.5l2.87-2.87C16.95 2.99 14.69 2 12 2 8.12 2 4.76 4.14 3.11 7.4l3.41 2.63C7.29 7.7 9.45 5.98 12 5.98z"/>
+        </svg>
+        <span>Continue with Google</span>
+      </button>
+
+      <div class="auth-divider"><span>OR EMAIL &amp; PASSWORD</span></div>
+
+      <form id="email-auth-form" class="stack-form">
+        <div class="field-group">
+          <label for="auth-email">Work Email</label>
+          <input id="auth-email" type="email" autocomplete="email" placeholder="owner@cafe.com" required />
+        </div>
+        <div class="field-group">
+          <label for="auth-password">Password</label>
+          <input id="auth-password" type="password" autocomplete="current-password" minlength="6" placeholder="Minimum 6 characters" required />
+        </div>
+        <p id="auth-error-msg" class="error-box hidden" role="alert"></p>
+        <div class="btn-row">
+          <button id="email-signin-btn" class="btn-primary flex-1" type="submit">Sign In</button>
+          <button id="email-signup-btn" class="btn-secondary flex-1" type="button">Create Account</button>
+        </div>
+      </form>
+
+      <div class="auth-footer-links">
+        <a href="./index.html" class="text-link">&larr; Back to Customer QR Menu</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- Email Verification Required / Unauthorized Workspace Gate -->
+  <section id="access-gate-screen" class="gate-screen hidden">
+    <div class="auth-card">
+      <span id="access-gate-badge" class="badge-pill warn">ACCESS CHECK</span>
+      <h1 id="access-gate-title" class="auth-title">No Authorized Cafe Found</h1>
+      <p id="access-gate-desc" class="auth-desc"></p>
+
+      <div class="account-chip-box">
+        <span>Signed in as:</span>
+        <strong id="gate-user-email"></strong>
+        <span id="gate-verify-pill" class="mini-pill"></span>
+      </div>
+
+      <div id="gate-verify-actions" class="stack-gap hidden">
+        <button id="resend-verify-btn" class="btn-primary full" type="button">Resend Verification Email</button>
+        <button id="recheck-verify-btn" class="btn-secondary full" type="button">I Verified My Email — Refresh</button>
+      </div>
+
+      <div id="gate-workspace-actions" class="stack-gap">
+        <button id="retry-discover-btn" class="btn-primary full" type="button">Check Authorized Workspaces Again</button>
+        <button id="create-web-cafe-toggle-btn" class="btn-secondary full" type="button">New Owner? Set Up a New Cafe Workspace</button>
+      </div>
+
+      <form id="create-cafe-form" class="stack-form hidden" style="margin-top:16px;">
+        <div class="field-group">
+          <label for="new-cafe-name">Cafe / Restaurant Name *</label>
+          <input id="new-cafe-name" type="text" maxlength="100" placeholder="Himalayan Brew House" required />
+        </div>
+        <div class="two-col">
+          <div class="field-group">
+            <label for="new-cafe-city">City</label>
+            <input id="new-cafe-city" type="text" maxlength="60" value="Kathmandu" />
+          </div>
+          <div class="field-group">
+            <label for="new-cafe-currency">Currency</label>
+            <select id="new-cafe-currency">
+              <option value="NPR|Rs.">NPR (Rs.)</option>
+              <option value="USD|$">USD ($)</option>
+              <option value="INR|₹">INR (₹)</option>
+              <option value="EUR|€">EUR (€)</option>
+            </select>
+          </div>
+        </div>
+        <button id="submit-create-cafe-btn" class="btn-primary full" type="submit">Create Cloud Workspace</button>
+      </form>
+
+      <div class="auth-footer-links">
+        <button id="gate-signout-btn" class="text-link-btn" type="button">Sign Out &amp; Switch Account</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Multi-Device Management Workspace -->
+  <div id="workspace-shell" class="workspace-shell hidden">
+    <!-- Desktop / Tablet Side Rail -->
+    <aside class="side-rail" aria-label="Primary Navigation">
+      <div class="rail-brand">
+        <img src="./assets/elvora_logo.svg" alt="ELVORA" class="rail-logo" />
+        <div>
+          <div class="rail-title">ELVORA</div>
+          <div class="rail-sub">Cloud Cafe Suite</div>
+        </div>
+      </div>
+
+      <div class="rail-workspace-box">
+        <label for="workspace-select-desktop" class="sr-only">Active Cafe</label>
+        <select id="workspace-select-desktop" class="workspace-select"></select>
+        <div class="role-row">
+          <span id="role-badge-desktop" class="role-badge">Owner</span>
+          <span class="sync-dot-pill" id="sync-status-desktop"><i class="dot"></i> Live Sync</span>
+        </div>
+      </div>
+
+      <nav class="rail-nav" id="rail-nav">
+        <button class="nav-btn active" data-tab="dashboard" type="button">Overview</button>
+        <button class="nav-btn" data-tab="orders" type="button">Orders &amp; QR <span id="qr-badge-rail" class="count-pill hidden">0</span></button>
+        <button class="nav-btn" data-tab="kds" type="button">Kitchen (KDS)</button>
+        <button class="nav-btn" data-tab="tables" type="button">Tables</button>
+        <button class="nav-btn" data-tab="menu" data-role="Owner,Manager" type="button">Menu Catalog</button>
+        <button class="nav-btn" data-tab="inventory" type="button">Inventory <span id="lowstock-badge-rail" class="count-pill warn hidden">0</span></button>
+        <button class="nav-btn" data-tab="customers" data-role="Owner,Manager,Cashier" type="button">Customers</button>
+        <button class="nav-btn" data-tab="finance" data-role="Owner,Manager,Cashier" type="button">Finance</button>
+        <button class="nav-btn" data-tab="staff" data-role="Owner,Manager" type="button">Staff &amp; Access</button>
+        <button class="nav-btn" data-tab="settings" data-role="Owner,Manager" type="button">Settings</button>
+      </nav>
+
+      <div class="rail-footer">
+        <button id="share-btn-rail" class="btn-primary full" type="button">Share Platform Link</button>
+        <div class="user-mini">
+          <span id="user-email-rail" class="user-email-text"></span>
+          <button id="signout-btn-rail" class="text-link-btn" type="button">Sign Out</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content Column -->
+    <div class="main-column">
+      <!-- Top Header (Mobile & Desktop) -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="mobile-menu-toggle" class="icon-btn mobile-only" type="button" aria-label="Open menu drawer">&#9776;</button>
+          <div>
+            <h1 id="topbar-cafe-name" class="topbar-title">ELVORA Cafe</h1>
+            <div class="topbar-meta">
+              <span id="topbar-role-pill" class="mini-pill">Owner</span>
+              <span id="topbar-clock" class="clock-text"></span>
+            </div>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="open-qr-menu-btn" class="btn-ghost desktop-only" type="button">View Customer Menu</button>
+          <button id="share-btn-top" class="btn-primary compact" type="button">Share Link</button>
+        </div>
+      </header>
+
+      <!-- Mobile Drawer Overlay for extra tabs -->
+      <div id="mobile-drawer" class="drawer-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="drawer-panel">
+          <div class="drawer-header">
+            <strong>ELVORA Workspace</strong>
+            <button id="close-mobile-drawer" class="icon-btn" type="button" aria-label="Close menu">&times;</button>
+          </div>
+          <div class="drawer-workspace">
+            <select id="workspace-select-mobile" class="workspace-select"></select>
+            <div id="user-email-mobile" class="user-email-text" style="margin-top:8px;"></div>
+          </div>
+          <div id="drawer-nav-list" class="drawer-nav"></div>
+          <div class="drawer-footer">
+            <button id="drawer-open-customer-menu" class="btn-secondary full" type="button">Open Customer QR Menu</button>
+            <button id="signout-btn-mobile" class="btn-danger-outline full" type="button">Sign Out</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Dynamic Tab Views -->
+      <main class="content-area">
+        <!-- 1. DASHBOARD OVERVIEW -->
+        <section id="tab-dashboard" class="tab-panel">
+          <div class="hero-strip">
+            <div>
+              <span class="hero-kicker">MULTI-DEVICE CLOUD SYNC ACTIVE</span>
+              <h2 id="dash-greeting">Operations Snapshot</h2>
+              <p id="dash-subtext" class="muted-text">All orders, tables, menu changes, and stock updates sync across every phone &amp; browser.</p>
+            </div>
+            <div class="hero-strip-actions">
+              <button id="dash-new-order-btn" class="btn-primary" type="button">+ New POS Order</button>
+              <button id="dash-share-btn" class="btn-secondary" type="button">Share Platform URL</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid" id="dash-kpis"></div>
+
+          <div class="split-cards">
+            <div class="panel-card">
+              <div class="panel-head">
+                <h3>Live QR Orders</h3>
+                <button class="text-link-btn" data-jump="orders" type="button">Open Orders &rarr;</button>
+              </div>
+              <div id="dash-qr-preview" class="compact-list"></div>
+            </div>
+            <div class="panel-card">
+              <div class="panel-head">
+                <h3>Kitchen &amp; Low-Stock Alerts</h3>
+                <button class="text-link-btn" data-jump="inventory" type="button">Check Inventory &rarr;</button>
+              </div>
+              <div id="dash-alerts-preview" class="compact-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. ORDERS & LIVE QR ORDERS -->
+        <section id="tab-orders" class="tab-panel hidden">
+          <div class="section-bar">
+            <div class="segmented-control">
+              <button id="subtab-qr-btn" class="seg-btn active" type="button">Live QR Orders</button>
+              <button id="subtab-pos-btn" class="seg-btn" type="button">POS &amp; Counter Orders</button>
+            </div>
+            <button id="create-pos-order-btn" class="btn-primary" type="button">+ New POS Order</button>
+          </div>
+          <div id="qr-orders-list" class="cards-grid"></div>
+          <div id="pos-orders-list" class="cards-grid hidden"></div>
+        </section>
+
+        <!-- 3. KITCHEN DISPLAY (KDS) -->
+        <section id="tab-kds" class="tab-panel hidden">
+          <div class="section-bar">
+            <div>
+              <h2 class="section-title">Kitchen Display System</h2>
+              <p class="muted-text">Real-time active tickets from POS and Table QR orders.</p>
+            </div>
+            <label class="toggle-chip">
+              <input id="kds-sound-toggle" type="checkbox" checked />
+              <span>Sound Chime</span>
+            </label>
+          </div>
+          <div id="kds-tickets-grid" class="cards-grid"></div>
+        </section>
+
+        <!-- 4. TABLES -->
+        <section id="tab-tables" class="tab-panel hidden">
+          <div class="section-bar">
+            <div>
+              <h2 class="section-title">Floor &amp; Table Status</h2>
+              <p class="muted-text">Tap a table status to cycle Available &rarr; Occupied &rarr; Reserved.</p>
+            </div>
+            <button id="add-table-btn" class="btn-primary manager-only" type="button">+ Add Table</button>
+          </div>
+          <div id="tables-grid" class="tables-grid"></div>
+        </section>
+
+        <!-- 5. MENU MANAGEMENT -->
+        <section id="tab-menu" class="tab-panel hidden">
+          <div class="section-bar">
+            <div class="search-inline">
+              <input id="menu-search-input" type="search" placeholder="Search dishes or categories..." />
+            </div>
+            <button id="add-menu-btn" class="btn-primary" type="button">+ Add Dish</button>
+          </div>
+          <div id="menu-list-grid" class="cards-grid"></div>
+        </section>
+
+        <!-- 6. INVENTORY -->
+        <section id="tab-inventory" class="tab-panel hidden">
+          <div class="section-bar">
+            <div class="search-inline">
+              <input id="inventory-search-input" type="search" placeholder="Search stock items or suppliers..." />
+            </div>
+            <button id="add-inventory-btn" class="btn-primary manager-only" type="button">+ Add Stock Item</button>
+          </div>
+          <div id="inventory-grid" class="cards-grid"></div>
+        </section>
+
+        <!-- 7. CUSTOMERS -->
+        <section id="tab-customers" class="tab-panel hidden">
+          <div class="section-bar">
+            <div class="search-inline">
+              <input id="customer-search-input" type="search" placeholder="Search customers by name or phone..." />
+            </div>
+            <button id="add-customer-btn" class="btn-primary" type="button">+ Add Customer</button>
+          </div>
+          <div id="customers-grid" class="cards-grid"></div>
+        </section>
+
+        <!-- 8. FINANCE -->
+        <section id="tab-finance" class="tab-panel hidden">
+          <div class="section-bar">
+            <div>
+              <h2 class="section-title">Finance &amp; Cash Ledger</h2>
+              <p class="muted-text">Real-time income, sales, purchases, and expense entries.</p>
+            </div>
+            <button id="add-tx-btn" class="btn-primary" type="button">+ Record Entry</button>
+          </div>
+          <div id="finance-summary-grid" class="kpi-grid"></div>
+          <div id="transactions-list" class="ledger-list"></div>
+        </section>
+
+        <!-- 9. STAFF & MULTI-DEVICE ACCESS -->
+        <section id="tab-staff" class="tab-panel hidden">
+          <div class="panel-card" style="margin-bottom:18px;">
+            <div class="panel-head">
+              <div>
+                <h3>Multi-Device Authorized Users</h3>
+                <p class="muted-text">Invite managers, cashiers, chefs, or waiters by their verified Google/email login. They open the shared HTTPS link on their phone and sign in securely.</p>
+              </div>
+              <button id="invite-member-btn" class="btn-primary" type="button">+ Authorize Email</button>
+            </div>
+            <div id="authorized-members-list" class="ledger-list"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-head">
+              <div>
+                <h3>Staff Roster &amp; Attendance</h3>
+                <p class="muted-text">Synced staff directory (Owner &amp; Manager eyes only).</p>
+              </div>
+              <button id="add-staff-btn" class="btn-secondary" type="button">+ Add Staff Profile</button>
+            </div>
+            <div id="staff-roster-grid" class="cards-grid"></div>
+          </div>
+        </section>
+
+        <!-- 10. SETTINGS & PUBLIC HTTPS HOSTING -->
+        <section id="tab-settings" class="tab-panel hidden">
+          <form id="settings-form" class="panel-card stack-form" style="max-width:720px;">
+            <div class="panel-head">
+              <div>
+                <h3>Cafe Profile &amp; Public HTTPS Hosting</h3>
+                <p class="muted-text">Works on Firebase Hosting, Cloudflare Pages, Vercel, Netlify, or Cloud Run. Private IPs and localhost are strictly blocked.</p>
+              </div>
+            </div>
+            <div class="two-col">
+              <div class="field-group">
+                <label for="set-name">Cafe Name *</label>
+                <input id="set-name" type="text" maxlength="120" required />
+              </div>
+              <div class="field-group">
+                <label for="set-type">Business Type</label>
+                <input id="set-type" type="text" maxlength="50" />
+              </div>
+            </div>
+            <div class="two-col">
+              <div class="field-group">
+                <label for="set-city">City</label>
+                <input id="set-city" type="text" maxlength="80" />
+              </div>
+              <div class="field-group">
+                <label for="set-phone">Phone</label>
+                <input id="set-phone" type="tel" maxlength="30" />
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="set-address">Street Address</label>
+              <input id="set-address" type="text" maxlength="200" />
+            </div>
+            <div class="two-col">
+              <div class="field-group">
+                <label for="set-currency">Currency Symbol</label>
+                <select id="set-currency">
+                  <option value="NPR|Rs.">NPR (Rs.)</option>
+                  <option value="USD|$">USD ($)</option>
+                  <option value="INR|₹">INR (₹)</option>
+                  <option value="EUR|€">EUR (€)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="set-tax">Tax Rate (%)</label>
+                <input id="set-tax" type="number" step="0.1" min="0" max="50" />
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="set-public-url">Public HTTPS Base URL *</label>
+              <input id="set-public-url" type="url" maxlength="250" placeholder="https://your-elvora-domain.com" required />
+              <small class="muted-text">Shareable portal links automatically target <code>&lt;base-url&gt;/manage.html</code>. Customer QR menus target <code>&lt;base-url&gt;/?r=...</code>.</small>
+            </div>
+            <div class="field-group">
+              <label for="set-maps-url">Google Maps URL (Optional)</label>
+              <input id="set-maps-url" type="url" maxlength="500" placeholder="https://maps.google.com/..." />
+            </div>
+            <div class="btn-row">
+              <button class="btn-primary" type="submit">Save &amp; Sync Across Devices</button>
+            </div>
+          </form>
+        </section>
+      </main>
+    </div>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav class="mobile-bottom-nav mobile-only" aria-label="Mobile Quick Tabs">
+      <button class="mnav-btn active" data-tab="dashboard" type="button">Overview</button>
+      <button class="mnav-btn" data-tab="orders" type="button">Orders</button>
+      <button class="mnav-btn" data-tab="kds" type="button">Kitchen</button>
+      <button class="mnav-btn" data-tab="tables" type="button">Tables</button>
+      <button class="mnav-btn" id="mnav-more-btn" type="button">More</button>
+    </nav>
+  </div>
+
+  <!-- SHARE PLATFORM LINK MODAL -->
+  <div id="share-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="share-modal-title">Share ELVORA Across Devices</h2>
+        <button class="icon-btn" data-close-modal="share-modal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted-text">
+          Open this secure HTTPS link on your Android phone, iPhone, iPad, or desktop browser. Only authorized Google/verified email accounts can sign in.
+        </p>
+
+        <div class="share-url-box">
+          <input id="share-url-input" type="text" readonly aria-label="Shareable HTTPS URL" />
+          <button id="copy-share-url-btn" class="btn-primary compact" type="button">Copy</button>
+        </div>
+
+        <p id="share-security-note" class="security-pill">HTTPS verified &bull; No passwords or private IPs embedded</p>
+
+        <div class="share-actions-grid">
+          <button id="native-share-btn" class="btn-secondary" type="button">System Share</button>
+          <a id="whatsapp-share-link" class="btn-share whatsapp" href="#" target="_blank" rel="noopener">WhatsApp</a>
+          <a id="sms-share-link" class="btn-share sms" href="#">SMS Message</a>
+          <button id="messenger-copy-btn" class="btn-share messenger" type="button">Messenger / Email</button>
+        </div>
+
+        <div class="qr-share-box">
+          <canvas id="share-qr-canvas" width="188" height="188" aria-label="Workspace Login QR Code"></canvas>
+          <div class="qr-caption">Scan with another phone camera to open the ELVORA Management Portal directly.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- UNIVERSAL FORM MODAL (Table / Menu / POS Order / Inventory / Customer / Transaction / Staff / Invite) -->
+  <div id="form-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="form-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="form-modal-title">Action</h2>
+        <button class="icon-btn" data-close-modal="form-modal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="dynamic-modal-form" class="modal-body stack-form">
+        <div id="dynamic-modal-fields"></div>
+        <div class="btn-row" style="margin-top:8px;">
+          <button class="btn-secondary flex-1" data-close-modal="form-modal" type="button">Cancel</button>
+          <button id="dynamic-modal-submit" class="btn-primary flex-1" type="submit">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script type="module" src="./manage.js"></script>
+</body>
+</html>

@@ -9,9 +9,17 @@ const fs = require("node:fs");
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const OWNER_UID = "owner_elvora_001";
+const MANAGER_UID = "manager_elvora_002";
+const CASHIER_UID = "cashier_elvora_003";
+const CHEF_UID = "chef_elvora_004";
 const OTHER_UID = "other_cafe_999";
 const RESTAURANT_ID = "rest_elvora_demo_1";
 const OTHER_RESTAURANT_ID = "rest_other_cafe_2";
+
+const MANAGER_EMAIL = "manager@elvora.cafe";
+const CASHIER_EMAIL = "cashier@elvora.cafe";
+const CHEF_EMAIL = "chef@elvora.cafe";
+const STRANGER_EMAIL = "stranger@evil.com";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -26,7 +34,7 @@ function futureDate(msOffset = 120000) {
   return new Date(Date.now() + msOffset);
 }
 
-function validRestaurantPayload(ownerUid = OWNER_UID, token = RESTAURANT_ID) {
+function validRestaurantPayload(ownerUid = OWNER_UID, token = RESTAURANT_ID, extra = {}) {
   const now = pastDate(5000);
   return {
     restaurantToken: token,
@@ -46,6 +54,7 @@ function validRestaurantPayload(ownerUid = OWNER_UID, token = RESTAURANT_ID) {
     active: true,
     createdAt: now,
     updatedAt: now,
+    ...extra,
   };
 }
 
@@ -102,7 +111,7 @@ function validQrPayload(
   };
 }
 
-function validCustomerOrderPayload(qrId = "qr_table_t1_abcd", status = "Pending") {
+function validCustomerOrderPayload(qrId = "qr_table_t1_abcd", status = "Pending", extra = {}) {
   const now = pastDate(1500);
   return {
     orderNumber: "ELV-QR-1001",
@@ -127,6 +136,7 @@ function validCustomerOrderPayload(qrId = "qr_table_t1_abcd", status = "Pending"
     source: "QR_WEB",
     createdAt: now,
     updatedAt: now,
+    ...extra,
   };
 }
 
@@ -470,5 +480,487 @@ test("Customer orders: unauthenticated create & track >=20 chars, blocks deactiv
   // Terminal state lock: once Completed, further status modifications are denied
   await assertFails(
     orderRef.update({ status: "Pending", updatedAt: pastDate(50) })
+  );
+});
+
+test("Multi-device Staff Invites & Verified-Email Membership Claim enforces verification and blocks role escalation", async () => {
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, {
+    email: "owner@elvora.cafe",
+    email_verified: true,
+  }).firestore();
+
+  const managerVerifiedDb = testEnv.authenticatedContext(MANAGER_UID, {
+    email: MANAGER_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  const cashierUnverifiedDb = testEnv.authenticatedContext(CASHIER_UID, {
+    email: CASHIER_EMAIL,
+    email_verified: false,
+  }).firestore();
+
+  const strangerDb = testEnv.authenticatedContext(OTHER_UID, {
+    email: STRANGER_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  const now = pastDate(4000);
+  await assertSucceeds(
+    ownerDb.collection("restaurants").doc(RESTAURANT_ID).set(
+      validRestaurantPayload(OWNER_UID, RESTAURANT_ID, {
+        memberUids: [OWNER_UID],
+        memberRoles: { [OWNER_UID]: "Owner" },
+      })
+    )
+  );
+
+  // Owner creates authorized_email & staff_invite for Manager and Cashier
+  await assertSucceeds(
+    ownerDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("authorized_emails")
+      .doc(MANAGER_EMAIL)
+      .set({
+        ownerUid: OWNER_UID,
+        restaurantToken: RESTAURANT_ID,
+        email: MANAGER_EMAIL,
+        name: "Sita Manager",
+        role: "Manager",
+        status: "Active",
+        managerUids: [],
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+
+  await assertSucceeds(
+    ownerDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("authorized_emails")
+      .doc(CASHIER_EMAIL)
+      .set({
+        ownerUid: OWNER_UID,
+        restaurantToken: RESTAURANT_ID,
+        email: CASHIER_EMAIL,
+        name: "Ram Cashier",
+        role: "Cashier",
+        status: "Active",
+        managerUids: [],
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+
+  await assertSucceeds(
+    ownerDb.collection("staff_invites").doc("inv_manager_1").set({
+      restaurantToken: RESTAURANT_ID,
+      restaurantName: "Elvora Flagship Cafe",
+      ownerUid: OWNER_UID,
+      email: MANAGER_EMAIL,
+      name: "Sita Manager",
+      role: "Manager",
+      status: "Pending",
+      managerUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Verified Manager can query their own invite; unverified Cashier cannot spoof or claim
+  await assertSucceeds(
+    managerVerifiedDb
+      .collection("staff_invites")
+      .where("email", "==", MANAGER_EMAIL)
+      .get()
+  );
+  await assertFails(
+    cashierUnverifiedDb
+      .collection("staff_invites")
+      .where("email", "==", CASHIER_EMAIL)
+      .get()
+  );
+  await assertFails(
+    cashierUnverifiedDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .update({
+        memberUids: [OWNER_UID, CASHIER_UID],
+        memberRoles: { [OWNER_UID]: "Owner", [CASHIER_UID]: "Cashier" },
+        updatedAt: pastDate(200),
+      })
+  );
+
+  // Stranger cannot claim membership or read manager's authorized_email doc
+  await assertFails(
+    strangerDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("authorized_emails")
+      .doc(MANAGER_EMAIL)
+      .get()
+  );
+  await assertFails(
+    strangerDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .update({
+        memberUids: [OWNER_UID, OTHER_UID],
+        memberRoles: { [OWNER_UID]: "Owner", [OTHER_UID]: "Manager" },
+        updatedAt: pastDate(200),
+      })
+  );
+
+  // Verified Manager CANNOT self-escalate role to 'Owner' (only assigned 'Manager' role allowed)
+  await assertFails(
+    managerVerifiedDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .update({
+        memberUids: [OWNER_UID, MANAGER_UID],
+        memberRoles: { [OWNER_UID]: "Owner", [MANAGER_UID]: "Owner" },
+        updatedAt: pastDate(200),
+      })
+  );
+
+  // Verified Manager claims exact 'Manager' role cleanly
+  await assertSucceeds(
+    managerVerifiedDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .update({
+        memberUids: [OWNER_UID, MANAGER_UID],
+        memberRoles: { [OWNER_UID]: "Owner", [MANAGER_UID]: "Manager" },
+        updatedAt: pastDate(200),
+      })
+  );
+  await assertSucceeds(
+    managerVerifiedDb
+      .collection("staff_invites")
+      .doc("inv_manager_1")
+      .update({
+        status: "Active",
+        claimedUid: MANAGER_UID,
+        updatedAt: pastDate(150),
+      })
+  );
+
+  // Manager can list restaurants where they are in memberUids, cannot hijack active=false
+  await assertSucceeds(
+    managerVerifiedDb
+      .collection("restaurants")
+      .where("memberUids", "array-contains", MANAGER_UID)
+      .get()
+  );
+  await assertFails(
+    managerVerifiedDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .update({ active: false, updatedAt: pastDate(100) })
+  );
+});
+
+test("Multi-device Workspace Sync & Zero-Trust RBAC: Tables, POS Orders, Inventory, Staff PII, Customers, Transactions", async () => {
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, {
+    email: "owner@elvora.cafe",
+    email_verified: true,
+  }).firestore();
+  const managerDb = testEnv.authenticatedContext(MANAGER_UID, {
+    email: MANAGER_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const cashierDb = testEnv.authenticatedContext(CASHIER_UID, {
+    email: CASHIER_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const chefDb = testEnv.authenticatedContext(CHEF_UID, {
+    email: CHEF_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID, {
+    email: STRANGER_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  const now = pastDate(5000);
+  const memberUids = [OWNER_UID, MANAGER_UID, CASHIER_UID, CHEF_UID];
+  const memberEmails = [MANAGER_EMAIL, CASHIER_EMAIL, CHEF_EMAIL];
+  const financeUids = [OWNER_UID, MANAGER_UID, CASHIER_UID];
+  const financeEmails = [MANAGER_EMAIL, CASHIER_EMAIL];
+  const privilegedUids = [OWNER_UID, MANAGER_UID];
+  const privilegedEmails = [MANAGER_EMAIL];
+
+  await ownerDb.collection("restaurants").doc(RESTAURANT_ID).set(
+    validRestaurantPayload(OWNER_UID, RESTAURANT_ID, {
+      memberUids,
+      memberRoles: {
+        [OWNER_UID]: "Owner",
+        [MANAGER_UID]: "Manager",
+        [CASHIER_UID]: "Cashier",
+        [CHEF_UID]: "Chef",
+      },
+    })
+  );
+
+  const restRef = ownerDb.collection("restaurants").doc(RESTAURANT_ID);
+
+  // 1. Tables: Owner/Manager create; Cashier toggles status; Chef cannot change capacity; Other tenant denied
+  await assertSucceeds(
+    restRef.collection("tables").doc("tbl_1").set({
+      ownerUid: OWNER_UID,
+      restaurantToken: RESTAURANT_ID,
+      memberUids,
+      memberEmails,
+      localTableId: 1,
+      tableNumber: "T1",
+      tableName: "Window Table 1",
+      capacity: 4,
+      area: "Main Hall",
+      status: "Available",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    cashierDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("tables")
+      .doc("tbl_1")
+      .update({ status: "Occupied", updatedAt: pastDate(300) })
+  );
+  await assertFails(
+    chefDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("tables")
+      .doc("tbl_1")
+      .update({ capacity: 12, updatedAt: pastDate(300) })
+  );
+  await assertFails(
+    otherDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("tables")
+      .where("memberUids", "array-contains", OWNER_UID)
+      .get()
+  );
+
+  // 2. POS Orders: Cashier creates; Chef advances KDS status Active -> KOT -> Ready; Chef cannot delete or edit Completed
+  await assertSucceeds(
+    cashierDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("pos_orders")
+      .doc("pos_1001")
+      .set({
+        ownerUid: OWNER_UID,
+        restaurantToken: RESTAURANT_ID,
+        memberUids,
+        memberEmails,
+        localOrderId: 1001,
+        localRestaurantId: 1,
+        orderNumber: "ELV-POS-1001",
+        orderType: "Dine-in",
+        tableName: "T1",
+        customerName: "Walk-in",
+        itemsSummary: "2x Iced Latte, 1x Momo",
+        totalAmount: 580,
+        discount: 0,
+        tax: 75.4,
+        status: "KOT",
+        paymentMethod: "Cash",
+        timestampMillis: Date.now() - 3000,
+        startTimeMillis: Date.now() - 3000,
+        prepDurationMinutes: 10,
+        delayed: false,
+        sourceDevice: "WEB_PORTAL",
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+  await assertSucceeds(
+    chefDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("pos_orders")
+      .doc("pos_1001")
+      .update({ status: "Ready", updatedAt: pastDate(200) })
+  );
+  await assertFails(
+    chefDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("pos_orders")
+      .doc("pos_1001")
+      .delete()
+  );
+
+  // 3. Inventory: Owner creates; Chef updates stock count; Chef cannot delete
+  await assertSucceeds(
+    restRef.collection("inventory").doc("inv_1").set({
+      ownerUid: OWNER_UID,
+      restaurantToken: RESTAURANT_ID,
+      memberUids,
+      memberEmails,
+      localInventoryId: 1,
+      itemName: "Arabica Espresso Beans",
+      category: "Coffee",
+      currentStock: 12,
+      minStock: 4,
+      unit: "Kg",
+      unitPrice: 1850,
+      supplierName: "Himalayan Roasters",
+      expiryDate: "2027-06-30",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    chefDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("inventory")
+      .doc("inv_1")
+      .update({ currentStock: 10, updatedAt: pastDate(200) })
+  );
+  await assertFails(
+    chefDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("inventory")
+      .doc("inv_1")
+      .delete()
+  );
+
+  // 4. Staff PII & Payroll: Owner & Manager ONLY; Cashier & Chef strictly DENIED
+  await assertSucceeds(
+    restRef.collection("staff").doc("stf_1").set({
+      ownerUid: OWNER_UID,
+      restaurantToken: RESTAURANT_ID,
+      privilegedUids,
+      privilegedEmails,
+      localStaffId: 1,
+      name: "Bikash Shrestha",
+      role: "Chef",
+      phone: "9841000000",
+      email: CHEF_EMAIL,
+      status: "Active",
+      salary: 45000,
+      attendance: "Present",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    managerDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("staff")
+      .where("privilegedUids", "array-contains", MANAGER_UID)
+      .get()
+  );
+  await assertFails(
+    cashierDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("staff")
+      .doc("stf_1")
+      .get()
+  );
+  await assertFails(
+    chefDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("staff")
+      .doc("stf_1")
+      .get()
+  );
+  await assertFails(
+    chefDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("staff")
+      .where("ownerUid", "==", OWNER_UID)
+      .get()
+  );
+  await assertFails(
+    chefDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("staff")
+      .get()
+  );
+
+  // 5. Customers & Transactions: Owner, Manager, Cashier allowed; Chef strictly DENIED
+  await assertSucceeds(
+    cashierDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("customers")
+      .doc("cust_1")
+      .set({
+        ownerUid: OWNER_UID,
+        restaurantToken: RESTAURANT_ID,
+        financeUids,
+        financeEmails,
+        localCustomerId: 1,
+        name: "Maya Gurung",
+        phone: "9801122334",
+        email: "maya@example.com",
+        address: "Patan",
+        totalSpending: 1200,
+        visitsCount: 3,
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+  await assertFails(
+    chefDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("customers")
+      .doc("cust_1")
+      .get()
+  );
+
+  await assertSucceeds(
+    cashierDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("transactions")
+      .doc("tx_1")
+      .set({
+        ownerUid: OWNER_UID,
+        restaurantToken: RESTAURANT_ID,
+        financeUids,
+        financeEmails,
+        localTxId: 1,
+        type: "Sale",
+        title: "POS Order #ELV-POS-1001",
+        amount: 580,
+        paymentMethod: "Cash",
+        dateMillis: Date.now() - 1000,
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+  await assertFails(
+    chefDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("transactions")
+      .where("ownerUid", "==", OWNER_UID)
+      .get()
+  );
+  // Cashier cannot delete financial ledger records
+  await assertFails(
+    cashierDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("transactions")
+      .doc("tx_1")
+      .delete()
   );
 });

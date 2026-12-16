@@ -228,7 +228,9 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
             Surface(
               shape = RoundedCornerShape(8.dp),
               color = Color.White.copy(alpha = 0.1f),
-              modifier = Modifier.clickable { viewModel.navigateTo(ElvoraScreen.Settings) }
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clickable { viewModel.navigateTo(ElvoraScreen.Settings) }
             ) {
               Row(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -237,6 +239,24 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
               ) {
                 Icon(Icons.Default.Phone, contentDescription = "Customize Number and Location", tint = ElvoraGreen, modifier = Modifier.size(14.dp))
                 Text(viewModel.activeRestaurantPhone, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+              }
+            }
+
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = ElvoraPrimary.copy(alpha = 0.28f),
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clickable { viewModel.navigateTo(ElvoraScreen.MultiDeviceShare) }
+                .testTag("dashboard_share_link_chip")
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+              ) {
+                Icon(Icons.Default.Share, contentDescription = "Share Multi-Device Link", tint = Color.White, modifier = Modifier.size(14.dp))
+                Text("Share Link", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
               }
             }
           }
@@ -827,8 +847,16 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
             QuickLinkCard(modifier = Modifier.weight(1f), title = "Order Chimes & Sound", icon = Icons.Default.NotificationsActive, color = ElvoraPrimary) {
               viewModel.navigateTo(ElvoraScreen.SoundSettings)
             }
+            QuickLinkCard(modifier = Modifier.weight(1f), title = "Multi-Device Share", icon = Icons.Default.Devices, color = ElvoraGreen) {
+              viewModel.navigateTo(ElvoraScreen.MultiDeviceShare)
+            }
+          }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             QuickLinkCard(modifier = Modifier.weight(1f), title = "Settings & Config", icon = Icons.Default.Settings, color = ElvoraCharcoal) {
               viewModel.navigateTo(ElvoraScreen.Settings)
+            }
+            QuickLinkCard(modifier = Modifier.weight(1f), title = "Staff & Payroll", icon = Icons.Default.Badge, color = ElvoraBlue) {
+              viewModel.navigateTo(ElvoraScreen.Staff)
             }
           }
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

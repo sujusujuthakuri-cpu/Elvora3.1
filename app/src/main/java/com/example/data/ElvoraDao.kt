@@ -55,7 +55,7 @@ interface ElvoraDao {
 
   // Inventory
   @Query("SELECT * FROM inventory") fun getAllInventory(): Flow<List<InventoryItemEntity>>
-  @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertInventory(item: InventoryItemEntity)
+  @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertInventory(item: InventoryItemEntity): Long
   @Update suspend fun updateInventory(item: InventoryItemEntity)
   @Delete suspend fun deleteInventory(item: InventoryItemEntity)
 
@@ -74,18 +74,18 @@ interface ElvoraDao {
 
   // Transactions
   @Query("SELECT * FROM transactions ORDER BY date DESC") fun getAllTransactions(): Flow<List<TransactionEntity>>
-  @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertTransaction(tx: TransactionEntity)
+  @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertTransaction(tx: TransactionEntity): Long
   @Delete suspend fun deleteTransaction(tx: TransactionEntity)
 
   // Customers
   @Query("SELECT * FROM customers") fun getAllCustomers(): Flow<List<CustomerEntity>>
-  @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertCustomer(customer: CustomerEntity)
+  @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertCustomer(customer: CustomerEntity): Long
   @Update suspend fun updateCustomer(customer: CustomerEntity)
   @Delete suspend fun deleteCustomer(customer: CustomerEntity)
 
   // Staff
   @Query("SELECT * FROM staff") fun getAllStaff(): Flow<List<StaffEntity>>
-  @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertStaff(staff: StaffEntity)
+  @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertStaff(staff: StaffEntity): Long
   @Update suspend fun updateStaff(staff: StaffEntity)
   @Delete suspend fun deleteStaff(staff: StaffEntity)
 }

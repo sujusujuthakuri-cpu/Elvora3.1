@@ -84,6 +84,7 @@ sealed class ElvoraScreen {
   object Subscription : ElvoraScreen()
   object QrMenuHub : ElvoraScreen()
   object CustomerMenuPreview : ElvoraScreen()
+  object MultiDeviceShare : ElvoraScreen()
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -130,6 +131,21 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     private set
   var lastPreviewSubmittedCloudId by mutableStateOf<String?>(null)
     private set
+
+  var cloudWorkspaceRole by mutableStateOf("Owner")
+    private set
+  var accessibleCloudWorkspaces by mutableStateOf<List<CloudRestaurantWorkspace>>(emptyList())
+    private set
+  var isMultiDeviceSyncing by mutableStateOf(false)
+    private set
+  var lastMultiDeviceSyncSummary by mutableStateOf<CloudMultiDeviceSyncSummary?>(null)
+    private set
+  private var workspaceRealtimeJob: kotlinx.coroutines.Job? = null
+  private val cloudIngestingLock = java.util.concurrent.atomic.AtomicBoolean(false)
+
+  fun getShareablePortalUrl(): String =
+    QrUrlValidator.buildPlatformPortalUrl(qrPublicBaseUrl, activeRestaurantToken)
+      .getOrElse { "${QrUrlValidator.DEFAULT_PUBLIC_MENU_BASE_URL}/manage.html" }
 
   fun dismissActiveNotification() {
     _activeOrderNotification.value = null
@@ -765,7 +781,7 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
           _cloudOrdersError.value = null
           flowOf(emptyList())
         } else {
-          cloudSyncRepository.observeCustomerOrdersForOwner(user.uid).map { res ->
+          cloudSyncRepository.observeCustomerOrdersForUser(user.uid).map { res ->
             res.fold(
               onSuccess = { list ->
                 _cloudOrdersError.value = null
@@ -777,6 +793,19 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
               }
             )
           }
+        }
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+  val authorizedMembers: StateFlow<List<CloudAuthorizedMember>> =
+    combine(_firebaseGoogleUser, snapshotFlow { activeRestaurantToken }) { user, token ->
+      user to token
+    }
+      .flatMapLatest { (user, token) ->
+        if (user == null || user.uid.isBlank() || token.isBlank()) {
+          flowOf(emptyList())
+        } else {
+          cloudSyncRepository.observeAuthorizedMembers(token, user.uid)
         }
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -988,7 +1017,12 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun attemptSilentGoogleSignIn(context: Context) {
-    if (_firebaseGoogleUser.value != null) return
+    if (_firebaseGoogleUser.value != null) {
+      if (workspaceRealtimeJob == null) {
+        attachWorkspaceRealtimeListeners()
+      }
+      return
+    }
     viewModelScope.launch {
       val result = FirebaseGoogleAuthHelper.trySilentGoogleSignIn(context)
       result.getOrNull()?.let { user ->
@@ -996,6 +1030,7 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
         _cloudSyncState.value = CloudSyncUiState.Idle
         cloudOrdersWatcherInitialized = false
         knownCloudOrderIds.clear()
+        attachWorkspaceRealtimeListeners()
       }
     }
   }
@@ -1052,6 +1087,8 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
           knownCloudOrderIds.clear()
           ensureDefaultQrCodesForActiveRestaurantInternal()
           syncCatalogAndQrsToCloudInternal(silentIfNoMenu = true)
+          attachWorkspaceRealtimeListeners()
+          syncFullWorkspaceToCloudInternal(silent = true)
           onResult(true, "Connected Google account ($googleEmail)!")
         },
         onFailure = { err ->
@@ -1933,12 +1970,18 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
         )
         repository.updateRestaurant(updatedRest)
       }
+      if (_firebaseGoogleUser.value != null) {
+        syncCatalogAndQrsToCloudInternal(silentIfNoMenu = true)
+      }
       showMessage("Settings, location & custom number saved.")
     }
   }
 
   fun switchRestaurant(restaurant: RestaurantTenantEntity) {
     applyRestaurantToSession(restaurant)
+    if (_firebaseGoogleUser.value != null) {
+      attachWorkspaceRealtimeListeners()
+    }
     showMessage("Switched workspace to ${restaurant.restaurantName}")
   }
 
@@ -1961,7 +2004,12 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       QrUrlValidator.sanitizeToken("${restaurant.restaurantName}-${restaurant.id}", "elvora-${restaurant.id}")
     }
     currencyLabel = restaurant.currency
-    currencySymbol = if (restaurant.currency.contains("USD", ignoreCase = true)) "$" else "Rs."
+    currencySymbol = when {
+      restaurant.currency.contains("USD", ignoreCase = true) || restaurant.currency.contains("$") -> "$"
+      restaurant.currency.contains("EUR", ignoreCase = true) -> "€"
+      restaurant.currency.contains("INR", ignoreCase = true) -> "₹"
+      else -> "Rs."
+    }
     viewModelScope.launch {
       ensureDefaultQrCodesForActiveRestaurantInternal()
     }
@@ -1980,6 +2028,8 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun logout() {
+    workspaceRealtimeJob?.cancel()
+    workspaceRealtimeJob = null
     isAuthenticated = false
     isSuperAdmin = false
     pendingAuthRedirect = null
@@ -1988,10 +2038,12 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     saasAuthScreen = SaasAuthScreen.Landing
     cloudOrdersWatcherInitialized = false
     knownCloudOrderIds.clear()
+    accessibleCloudWorkspaces = emptyList()
+    cloudWorkspaceRole = "Owner"
     _cloudOrdersError.value = null
     _firebaseGoogleUser.value = null
     _cloudSyncState.value = CloudSyncUiState.NotSignedIn
-    viewModelScope.launch {
+    viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
       FirebaseGoogleAuthHelper.signOutSafely(getApplication())
     }
     showMessage("Signed out of ELVORA.")
@@ -2005,9 +2057,11 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     }
     viewModelScope.launch {
       val fullTitle = if (notes.isNotBlank()) "$title ($notes)" else title
-      repository.insertTransaction(
-        TransactionEntity(type = "Income", title = fullTitle, amount = amount, paymentMethod = paymentMethod)
-      )
+      val tx = TransactionEntity(type = "Income", title = fullTitle, amount = amount, paymentMethod = paymentMethod)
+      val newId = repository.insertTransaction(tx)
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.upsertTransactionToCloud(activeRestaurantToken, tx.copy(id = newId))
+      }
       showMessage("Income of $currencySymbol ${String.format("%,.0f", amount)} recorded.")
     }
   }
@@ -2019,9 +2073,11 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     }
     viewModelScope.launch {
       val desc = if (description.isNotBlank()) "$category: $description" else category
-      repository.insertTransaction(
-        TransactionEntity(type = "Expense", title = desc, amount = amount, paymentMethod = paymentMethod)
-      )
+      val tx = TransactionEntity(type = "Expense", title = desc, amount = amount, paymentMethod = paymentMethod)
+      val newId = repository.insertTransaction(tx)
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.upsertTransactionToCloud(activeRestaurantToken, tx.copy(id = newId))
+      }
       showMessage("Expense of $currencySymbol ${String.format("%,.0f", amount)} recorded.")
     }
   }
@@ -2033,24 +2089,29 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     }
     viewModelScope.launch {
       val total = qty * unitPrice
-      repository.insertTransaction(
-        TransactionEntity(type = "Purchase", title = "Purchase from $supplier ($itemName x$qty)", amount = total, paymentMethod = "Cash")
-      )
+      val tx = TransactionEntity(type = "Purchase", title = "Purchase from $supplier ($itemName x$qty)", amount = total, paymentMethod = "Cash")
+      val txId = repository.insertTransaction(tx)
       val existing = repository.allInventory.first().find { it.itemName.equals(itemName.trim(), ignoreCase = true) }
-      if (existing != null) {
-        repository.updateInventory(existing.copy(currentStock = existing.currentStock + qty, unitPrice = unitPrice, supplierName = supplier))
+      val syncedInv = if (existing != null) {
+        val updated = existing.copy(currentStock = existing.currentStock + qty, unitPrice = unitPrice, supplierName = supplier)
+        repository.updateInventory(updated)
+        updated
       } else {
-        repository.insertInventory(
-          InventoryItemEntity(
-            itemName = itemName.trim(),
-            category = "General",
-            currentStock = qty,
-            minStock = 5,
-            unit = unit,
-            unitPrice = unitPrice,
-            supplierName = supplier
-          )
+        val created = InventoryItemEntity(
+          itemName = itemName.trim(),
+          category = "General",
+          currentStock = qty,
+          minStock = 5,
+          unit = unit,
+          unitPrice = unitPrice,
+          supplierName = supplier
         )
+        val invId = repository.insertInventory(created)
+        created.copy(id = invId)
+      }
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.upsertTransactionToCloud(activeRestaurantToken, tx.copy(id = txId))
+        cloudSyncRepository.upsertInventoryToCloud(activeRestaurantToken, syncedInv)
       }
       showMessage("Purchase recorded & stock updated for $itemName.")
     }
@@ -2064,14 +2125,17 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       val updated = item.copy(currentStock = item.currentStock + reorderQty)
       repository.updateInventory(updated)
-      repository.insertTransaction(
-        TransactionEntity(
-          type = "Purchase",
-          title = "Reorder: ${item.itemName} ($reorderQty ${item.unit})",
-          amount = (item.unitPrice * reorderQty).coerceAtLeast(0.0),
-          paymentMethod = "Cash"
-        )
+      val tx = TransactionEntity(
+        type = "Purchase",
+        title = "Reorder: ${item.itemName} ($reorderQty ${item.unit})",
+        amount = (item.unitPrice * reorderQty).coerceAtLeast(0.0),
+        paymentMethod = "Cash"
       )
+      val txId = repository.insertTransaction(tx)
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.upsertInventoryToCloud(activeRestaurantToken, updated)
+        cloudSyncRepository.upsertTransactionToCloud(activeRestaurantToken, tx.copy(id = txId))
+      }
       showMessage("Reordered $reorderQty ${item.unit} of ${item.itemName}.")
     }
   }
@@ -2079,7 +2143,11 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   fun adjustInventoryStock(item: InventoryItemEntity, delta: Int) {
     viewModelScope.launch {
       val newStock = (item.currentStock + delta).coerceAtLeast(0)
-      repository.updateInventory(item.copy(currentStock = newStock))
+      val updated = item.copy(currentStock = newStock)
+      repository.updateInventory(updated)
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.upsertInventoryToCloud(activeRestaurantToken, updated)
+      }
       showMessage("${item.itemName} stock updated to $newStock ${item.unit}.")
     }
   }
@@ -2151,6 +2219,9 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
             val updatedInv = invItem.copy(currentStock = newStock)
             currentInv[invIndex] = updatedInv
             repository.updateInventory(updatedInv)
+            if (_firebaseGoogleUser.value != null) {
+              cloudSyncRepository.upsertInventoryToCloud(activeRestaurantToken, updatedInv)
+            }
           }
         }
       }
@@ -2160,7 +2231,11 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
           (it.tableNumber.isNotBlank() && order.tableName.contains(it.tableNumber, ignoreCase = true))
       }
       if (linkedTable != null && linkedTable.status == "Occupied") {
-        repository.updateTable(linkedTable.copy(status = "Available"))
+        val availTable = linkedTable.copy(status = "Available")
+        repository.updateTable(availTable)
+        if (_firebaseGoogleUser.value != null) {
+          cloudSyncRepository.upsertTableToCloud(activeRestaurantToken, availTable)
+        }
       }
     } else if (newStatus == "Cancelled" && order.status != "Cancelled") {
       val currentTables = repository.getTablesForRestaurant(activeRestaurantId).first()
@@ -2169,10 +2244,18 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
           (it.tableNumber.isNotBlank() && order.tableName.contains(it.tableNumber, ignoreCase = true))
       }
       if (linkedTable != null && linkedTable.status == "Occupied") {
-        repository.updateTable(linkedTable.copy(status = "Available"))
+        val availTable = linkedTable.copy(status = "Available")
+        repository.updateTable(availTable)
+        if (_firebaseGoogleUser.value != null) {
+          cloudSyncRepository.upsertTableToCloud(activeRestaurantToken, availTable)
+        }
       }
     }
-    repository.updateOrder(order.copy(status = newStatus))
+    val updatedOrder = order.copy(status = newStatus)
+    repository.updateOrder(updatedOrder)
+    if (_firebaseGoogleUser.value != null) {
+      cloudSyncRepository.upsertPosOrderToCloud(activeRestaurantToken, updatedOrder)
+    }
   }
 
   fun recordWaste(
@@ -2209,16 +2292,18 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
 
   fun addTable(tableNumber: String, tableName: String, capacity: Int, area: String = "Main Hall") {
     viewModelScope.launch {
-      repository.insertTable(
-        TableEntity(
-          restaurantId = activeRestaurantId,
-          tableNumber = tableNumber,
-          tableName = tableName,
-          capacity = capacity,
-          area = area
-        )
+      val newTable = TableEntity(
+        restaurantId = activeRestaurantId,
+        tableNumber = tableNumber,
+        tableName = tableName,
+        capacity = capacity,
+        area = area
       )
+      val newId = repository.insertTable(newTable)
       ensureDefaultQrCodesForActiveRestaurantInternal()
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.upsertTableToCloud(activeRestaurantToken, newTable.copy(id = newId))
+      }
       showMessage("Table $tableNumber added.")
     }
   }
@@ -2227,12 +2312,21 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       repository.updateTable(table)
       ensureDefaultQrCodesForActiveRestaurantInternal()
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.upsertTableToCloud(activeRestaurantToken, table)
+      }
       showMessage("Table ${table.tableNumber.ifBlank { table.tableName }} updated.")
     }
   }
 
   fun updateTableStatus(table: TableEntity, newStatus: String) {
-    viewModelScope.launch { repository.updateTable(table.copy(status = newStatus)) }
+    viewModelScope.launch {
+      val updated = table.copy(status = newStatus)
+      repository.updateTable(updated)
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.upsertTableToCloud(activeRestaurantToken, updated)
+      }
+    }
   }
 
   fun deleteTable(table: TableEntity) {
@@ -2242,6 +2336,9 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       existingQrs.filter { it.qrType == "TABLE" && it.tableId == table.id }.forEach {
         repository.deleteQrCode(it)
       }
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.deleteTableFromCloud(activeRestaurantToken, table.id)
+      }
       showMessage("Table removed.")
     }
   }
@@ -2249,6 +2346,9 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   fun addMenuItem(item: MenuItemEntity) {
     viewModelScope.launch {
       repository.insertMenuItem(item.copy(restaurantId = activeRestaurantId))
+      if (_firebaseGoogleUser.value != null) {
+        syncCatalogAndQrsToCloudInternal(silentIfNoMenu = true)
+      }
       showMessage("${item.name} added to menu.")
     }
   }
@@ -2256,6 +2356,9 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   fun updateMenuItem(item: MenuItemEntity) {
     viewModelScope.launch {
       repository.updateMenuItem(item.copy(restaurantId = activeRestaurantId))
+      if (_firebaseGoogleUser.value != null) {
+        syncCatalogAndQrsToCloudInternal(silentIfNoMenu = true)
+      }
       showMessage("${item.name} updated.")
     }
   }
@@ -2263,6 +2366,9 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   fun deleteMenuItem(item: MenuItemEntity) {
     viewModelScope.launch {
       repository.deleteMenuItem(item)
+      if (_firebaseGoogleUser.value != null) {
+        syncCatalogAndQrsToCloudInternal(silentIfNoMenu = true)
+      }
       showMessage("${item.name} removed from menu.")
     }
   }
@@ -2278,15 +2384,15 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
         tax = cleanTax,
         totalAmount = cleanTotal
       )
-      repository.insertOrder(scopedOrder)
-      repository.insertTransaction(
-        TransactionEntity(
-          type = "Sale",
-          title = "Order #${scopedOrder.orderNumber} Payment",
-          amount = scopedOrder.totalAmount,
-          paymentMethod = scopedOrder.paymentMethod
-        )
+      val orderId = repository.insertOrder(scopedOrder)
+      val saleTx = TransactionEntity(
+        type = "Sale",
+        title = "Order #${scopedOrder.orderNumber} Payment",
+        amount = scopedOrder.totalAmount,
+        paymentMethod = scopedOrder.paymentMethod
       )
+      val txId = repository.insertTransaction(saleTx)
+      var occTable: TableEntity? = null
       if (scopedOrder.orderType == "Dine-in") {
         val currentTables = repository.getTablesForRestaurant(activeRestaurantId).first()
         val linkedTable = currentTables.find {
@@ -2294,8 +2400,14 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
             (it.tableNumber.isNotBlank() && scopedOrder.tableName.contains(it.tableNumber, ignoreCase = true))
         }
         if (linkedTable != null) {
-          repository.updateTable(linkedTable.copy(status = "Occupied"))
+          occTable = linkedTable.copy(status = "Occupied")
+          repository.updateTable(occTable)
         }
+      }
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.upsertPosOrderToCloud(activeRestaurantToken, scopedOrder.copy(id = orderId))
+        cloudSyncRepository.upsertTransactionToCloud(activeRestaurantToken, saleTx.copy(id = txId))
+        occTable?.let { cloudSyncRepository.upsertTableToCloud(activeRestaurantToken, it) }
       }
       showMessage("Order ${scopedOrder.orderNumber} placed!")
     }
@@ -2304,13 +2416,19 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   fun deleteOrder(order: OrderEntity) {
     viewModelScope.launch {
       repository.deleteOrder(order)
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.deletePosOrderFromCloud(activeRestaurantToken, order.id)
+      }
       showMessage("Order ${order.orderNumber} deleted.")
     }
   }
 
   fun addInventoryItem(item: InventoryItemEntity) {
     viewModelScope.launch {
-      repository.insertInventory(item)
+      val newId = repository.insertInventory(item)
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.upsertInventoryToCloud(activeRestaurantToken, item.copy(id = newId))
+      }
       showMessage("${item.itemName} added to inventory.")
     }
   }
@@ -2318,6 +2436,9 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   fun updateInventoryItem(item: InventoryItemEntity) {
     viewModelScope.launch {
       repository.updateInventory(item)
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.upsertInventoryToCloud(activeRestaurantToken, item)
+      }
       showMessage("${item.itemName} updated.")
     }
   }
@@ -2325,6 +2446,9 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   fun deleteInventoryItem(item: InventoryItemEntity) {
     viewModelScope.launch {
       repository.deleteInventory(item)
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.deleteInventoryFromCloud(activeRestaurantToken, item.id)
+      }
       showMessage("${item.itemName} removed.")
     }
   }
@@ -2342,7 +2466,10 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
 
   fun addCustomer(customer: CustomerEntity) {
     viewModelScope.launch {
-      repository.insertCustomer(customer)
+      val newId = repository.insertCustomer(customer)
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.upsertCustomerToCloud(activeRestaurantToken, customer.copy(id = newId))
+      }
       showMessage("Customer ${customer.name} saved.")
     }
   }
@@ -2350,6 +2477,9 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   fun updateCustomer(customer: CustomerEntity) {
     viewModelScope.launch {
       repository.updateCustomer(customer)
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.upsertCustomerToCloud(activeRestaurantToken, customer)
+      }
       showMessage("Customer ${customer.name} updated.")
     }
   }
@@ -2357,13 +2487,19 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   fun deleteCustomer(customer: CustomerEntity) {
     viewModelScope.launch {
       repository.deleteCustomer(customer)
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.deleteCustomerFromCloud(activeRestaurantToken, customer.id)
+      }
       showMessage("Customer removed.")
     }
   }
 
   fun addStaff(staff: StaffEntity) {
     viewModelScope.launch {
-      repository.insertStaff(staff)
+      val newId = repository.insertStaff(staff)
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.upsertStaffToCloud(activeRestaurantToken, staff.copy(id = newId))
+      }
       showMessage("${staff.name} added to staff.")
     }
   }
@@ -2371,6 +2507,9 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   fun updateStaff(staff: StaffEntity) {
     viewModelScope.launch {
       repository.updateStaff(staff)
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.upsertStaffToCloud(activeRestaurantToken, staff)
+      }
       showMessage("${staff.name} updated.")
     }
   }
@@ -2378,6 +2517,9 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
   fun deleteStaff(staff: StaffEntity) {
     viewModelScope.launch {
       repository.deleteStaff(staff)
+      if (_firebaseGoogleUser.value != null) {
+        cloudSyncRepository.deleteStaffFromCloud(activeRestaurantToken, staff.id)
+      }
       showMessage("Staff member removed.")
     }
   }
@@ -2988,6 +3130,423 @@ class ElvoraViewModel(application: Application) : AndroidViewModel(application) 
       lastPreviewSubmittedCloudId = cloudOrderId
       showMessage("Test order $orderNumber placed successfully!")
       onSubmitted(orderNumber, cloudOrderId)
+    }
+  }
+
+  // =========================================================================
+  // MULTI-DEVICE ACCESS, RBAC TEAM INVITES & REAL-TIME SYNC ENGINE
+  // =========================================================================
+
+  fun authorizeMultiDeviceEmail(
+    email: String,
+    name: String,
+    role: String,
+    onResult: (Boolean, String) -> Unit = { _, _ -> }
+  ) {
+    viewModelScope.launch {
+      if (_firebaseGoogleUser.value == null) {
+        val msg = "Connect Google Sign-In first to authorize multi-device users."
+        showMessage(msg)
+        onResult(false, msg)
+        return@launch
+      }
+      // Ensure workspace doc exists in Firestore before creating authorized_emails
+      syncCatalogAndQrsToCloudInternal(silentIfNoMenu = true)
+      val res = cloudSyncRepository.authorizeStaffEmail(
+        restaurantToken = activeRestaurantToken,
+        restaurantName = activeRestaurantName,
+        email = email,
+        name = name,
+        role = role
+      )
+      res.fold(
+        onSuccess = {
+          syncFullWorkspaceToCloudInternal(silent = true)
+          val msg = "Authorized ${email.trim().lowercase()} as $role for multi-device access."
+          showMessage(msg)
+          onResult(true, msg)
+        },
+        onFailure = { err ->
+          val msg = err.message ?: "Could not authorize user."
+          showMessage(msg)
+          onResult(false, msg)
+        }
+      )
+    }
+  }
+
+  fun revokeMultiDeviceEmail(member: CloudAuthorizedMember) {
+    viewModelScope.launch {
+      val res = cloudSyncRepository.revokeStaffEmail(
+        restaurantToken = activeRestaurantToken,
+        email = member.email,
+        claimedUid = member.claimedUid
+      )
+      res.fold(
+        onSuccess = { showMessage("Revoked multi-device access for ${member.email}.") },
+        onFailure = { err -> showMessage(err.message ?: "Failed to revoke access.") }
+      )
+    }
+  }
+
+  fun syncFullWorkspaceToCloud(silent: Boolean = false) {
+    viewModelScope.launch {
+      syncFullWorkspaceToCloudInternal(silent)
+    }
+  }
+
+  private suspend fun syncFullWorkspaceToCloudInternal(silent: Boolean) {
+    if (_firebaseGoogleUser.value == null) {
+      if (!silent) showMessage("Connect Google Sign-In to sync across devices.")
+      return
+    }
+    if (isMultiDeviceSyncing) return
+    isMultiDeviceSyncing = true
+    try {
+      syncCatalogAndQrsToCloudInternal(silentIfNoMenu = true)
+      val tablesList = repository.getTablesForRestaurant(activeRestaurantId).first()
+      val ordersList = repository.getOrdersForRestaurant(activeRestaurantId).first()
+      val invList = repository.allInventory.first()
+      val stfList = repository.allStaff.first()
+      val custList = repository.allCustomers.first()
+      val txList = repository.allTransactions.first()
+
+      val res = cloudSyncRepository.syncWorkspaceEntitiesToCloud(
+        restaurantToken = activeRestaurantToken,
+        tables = tablesList,
+        orders = ordersList,
+        inventory = invList,
+        staff = stfList,
+        customers = custList,
+        transactions = txList
+      )
+      res.fold(
+        onSuccess = { summary ->
+          lastMultiDeviceSyncSummary = summary
+          val now = System.currentTimeMillis()
+          lastCloudSyncMillis = now
+          uiPrefs.edit().putLong("last_cloud_sync_millis", now).apply()
+          if (!silent) {
+            showMessage("Synced ${summary.tablesSynced} tables, ${summary.ordersSynced} orders & ${summary.inventorySynced} stock items to all devices.")
+          }
+        },
+        onFailure = { err ->
+          if (!silent) showMessage(err.message ?: "Multi-device sync failed.")
+        }
+      )
+    } finally {
+      isMultiDeviceSyncing = false
+    }
+  }
+
+  fun switchToCloudWorkspace(workspace: CloudRestaurantWorkspace) {
+    viewModelScope.launch {
+      val allLocal = repository.allRestaurants.first()
+      var local = allLocal.firstOrNull { it.restaurantToken.equals(workspace.restaurantToken, ignoreCase = true) }
+      if (local == null) {
+        val insertedId = repository.insertRestaurant(
+          RestaurantTenantEntity(
+            ownerId = currentUserId.coerceAtLeast(1L),
+            restaurantName = workspace.restaurantName.ifBlank { "ELVORA Workspace" },
+            restaurantType = workspace.restaurantType.ifBlank { "Cafe" },
+            phone = workspace.phone,
+            email = currentUserEmail,
+            city = workspace.city.ifBlank { "Kathmandu" },
+            address = workspace.address,
+            currency = workspace.currency.ifBlank { "NPR (Rs.)" },
+            subscriptionPlan = "Standard",
+            subscriptionStatus = "Active",
+            restaurantToken = workspace.restaurantToken,
+            googleMapsUrl = workspace.googleMapsUrl
+          )
+        )
+        local = repository.getRestaurantById(insertedId)
+      }
+      if (workspace.publicBaseUrl.isNotBlank()) {
+        QrUrlValidator.validatePublicMenuBaseUrl(workspace.publicBaseUrl).getOrNull()?.let { valid ->
+          qrPublicBaseUrl = valid
+          uiPrefs.edit().putString("qr_public_base_url", valid).apply()
+        }
+      }
+      local?.let { applyRestaurantToSession(it) }
+      attachWorkspaceRealtimeListeners()
+      showMessage("Switched to cloud workspace ${workspace.restaurantName}")
+    }
+  }
+
+  private fun attachWorkspaceRealtimeListeners() {
+    val user = _firebaseGoogleUser.value ?: return
+    workspaceRealtimeJob?.cancel()
+    workspaceRealtimeJob = viewModelScope.launch {
+      // 1. Auto-claim any pending staff invites for this verified email
+      runCatching {
+        cloudSyncRepository.claimInvitesForSignedInUser(user.uid, user.email, user.isEmailVerified)
+      }
+
+      // 2. Discover accessible cloud workspaces and resolve role
+      val spacesRes = runCatching { cloudSyncRepository.discoverAccessibleWorkspaces(user.uid) }.getOrNull()
+      val spaces = spacesRes?.getOrNull().orEmpty()
+      accessibleCloudWorkspaces = spaces
+      val matchedSpace = spaces.firstOrNull { it.restaurantToken.equals(activeRestaurantToken, ignoreCase = true) }
+        ?: spaces.firstOrNull()
+      if (matchedSpace != null) {
+        cloudWorkspaceRole = if (matchedSpace.ownerUid == user.uid) {
+          "Owner"
+        } else {
+          matchedSpace.memberRoles[user.uid] ?: "Waiter"
+        }
+      } else {
+        cloudWorkspaceRole = "Owner"
+      }
+
+      val token = activeRestaurantToken
+      if (token.isBlank()) return@launch
+
+      // 3. Real-time Tables sync from Cloud -> Room
+      launch {
+        cloudSyncRepository.observeWorkspaceTables(token, user.uid).collect { cloudTables ->
+          if (cloudTables.isEmpty()) return@collect
+          val localTables = repository.getTablesForRestaurant(activeRestaurantId).first()
+          for (ct in cloudTables) {
+            val match = localTables.firstOrNull {
+              (ct.localTableId > 0L && it.id == ct.localTableId) ||
+                it.tableNumber.equals(ct.tableNumber, ignoreCase = true)
+            }
+            if (match != null) {
+              if (match.status != ct.status || match.tableName != ct.tableName || match.capacity != ct.capacity || match.area != ct.area) {
+                repository.updateTable(
+                  match.copy(
+                    tableNumber = ct.tableNumber,
+                    tableName = ct.tableName,
+                    capacity = ct.capacity,
+                    area = ct.area,
+                    status = ct.status,
+                    currentOrderId = ct.currentOrderId
+                  )
+                )
+              }
+            } else {
+              repository.insertTable(
+                TableEntity(
+                  restaurantId = activeRestaurantId,
+                  tableNumber = ct.tableNumber,
+                  tableName = ct.tableName,
+                  capacity = ct.capacity,
+                  area = ct.area,
+                  status = ct.status,
+                  currentOrderId = ct.currentOrderId
+                )
+              )
+            }
+          }
+        }
+      }
+
+      // 4. Real-time POS & KDS Orders sync from Cloud -> Room
+      launch {
+        cloudSyncRepository.observeWorkspacePosOrders(token, user.uid).collect { cloudOrders ->
+          if (cloudOrders.isEmpty()) return@collect
+          val localOrders = repository.getOrdersForRestaurant(activeRestaurantId).first()
+          for (co in cloudOrders) {
+            val match = localOrders.firstOrNull {
+              (co.localOrderId > 0L && it.id == co.localOrderId) ||
+                it.orderNumber.equals(co.orderNumber, ignoreCase = true)
+            }
+            if (match != null) {
+              if (match.status != co.status || match.itemsSummary != co.itemsSummary || match.totalAmount != co.totalAmount) {
+                repository.updateOrder(
+                  match.copy(
+                    orderType = co.orderType,
+                    tableName = co.tableName,
+                    customerName = co.customerName,
+                    itemsSummary = co.itemsSummary,
+                    totalAmount = co.totalAmount,
+                    discount = co.discount,
+                    tax = co.tax,
+                    status = co.status,
+                    paymentMethod = co.paymentMethod,
+                    prepDurationMinutes = co.prepDurationMinutes,
+                    isDelayed = co.delayed
+                  )
+                )
+              }
+            } else {
+              repository.insertOrder(
+                OrderEntity(
+                  restaurantId = activeRestaurantId,
+                  orderNumber = co.orderNumber,
+                  orderType = co.orderType,
+                  tableName = co.tableName,
+                  customerName = co.customerName,
+                  itemsSummary = co.itemsSummary,
+                  totalAmount = co.totalAmount,
+                  discount = co.discount,
+                  tax = co.tax,
+                  status = co.status,
+                  paymentMethod = co.paymentMethod,
+                  timestamp = co.timestampMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                  startTime = co.startTimeMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                  prepDurationMinutes = co.prepDurationMinutes,
+                  isDelayed = co.delayed
+                )
+              )
+            }
+          }
+        }
+      }
+
+      // 5. Real-time Inventory sync from Cloud -> Room
+      launch {
+        cloudSyncRepository.observeWorkspaceInventory(token, user.uid).collect { cloudInv ->
+          if (cloudInv.isEmpty()) return@collect
+          val localInv = repository.allInventory.first()
+          for (ci in cloudInv) {
+            val match = localInv.firstOrNull {
+              (ci.localInventoryId > 0L && it.id == ci.localInventoryId) ||
+                it.itemName.equals(ci.itemName, ignoreCase = true)
+            }
+            if (match != null) {
+              if (match.currentStock != ci.currentStock || match.minStock != ci.minStock || match.unitPrice != ci.unitPrice) {
+                repository.updateInventory(
+                  match.copy(
+                    itemName = ci.itemName,
+                    category = ci.category,
+                    currentStock = ci.currentStock,
+                    minStock = ci.minStock,
+                    unit = ci.unit,
+                    unitPrice = ci.unitPrice,
+                    supplierName = ci.supplierName,
+                    expiryDate = ci.expiryDate
+                  )
+                )
+              }
+            } else {
+              repository.insertInventory(
+                InventoryItemEntity(
+                  itemName = ci.itemName,
+                  category = ci.category,
+                  currentStock = ci.currentStock,
+                  minStock = ci.minStock,
+                  unit = ci.unit,
+                  unitPrice = ci.unitPrice,
+                  supplierName = ci.supplierName,
+                  expiryDate = ci.expiryDate
+                )
+              )
+            }
+          }
+        }
+      }
+
+      // 6. Privileged Staff Roster sync (Owner / Manager)
+      if (cloudWorkspaceRole == "Owner" || cloudWorkspaceRole == "Manager") {
+        launch {
+          cloudSyncRepository.observeWorkspaceStaff(token, user.uid).collect { cloudStaff ->
+            if (cloudStaff.isEmpty()) return@collect
+            val localStaff = repository.allStaff.first()
+            for (cs in cloudStaff) {
+              val match = localStaff.firstOrNull {
+                (cs.localStaffId > 0L && it.id == cs.localStaffId) ||
+                  (cs.email.isNotBlank() && it.email.equals(cs.email, ignoreCase = true)) ||
+                  it.name.equals(cs.name, ignoreCase = true)
+              }
+              if (match != null) {
+                if (match.status != cs.status || match.attendance != cs.attendance || match.role != cs.role || match.salary != cs.salary) {
+                  repository.updateStaff(
+                    match.copy(
+                      name = cs.name,
+                      role = cs.role,
+                      phone = cs.phone,
+                      email = cs.email,
+                      status = cs.status,
+                      salary = cs.salary,
+                      attendance = cs.attendance
+                    )
+                  )
+                }
+              } else {
+                repository.insertStaff(
+                  StaffEntity(
+                    name = cs.name,
+                    role = cs.role,
+                    phone = cs.phone,
+                    email = cs.email,
+                    status = cs.status,
+                    salary = cs.salary,
+                    attendance = cs.attendance
+                  )
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // 7. Customer Directory & Finance sync (Owner / Manager / Cashier)
+      if (cloudWorkspaceRole in listOf("Owner", "Manager", "Cashier")) {
+        launch {
+          cloudSyncRepository.observeWorkspaceCustomers(token, user.uid).collect { cloudCust ->
+            if (cloudCust.isEmpty()) return@collect
+            val localCust = repository.allCustomers.first()
+            for (cc in cloudCust) {
+              val match = localCust.firstOrNull {
+                (cc.localCustomerId > 0L && it.id == cc.localCustomerId) ||
+                  (cc.phone.isNotBlank() && it.phone == cc.phone) ||
+                  it.name.equals(cc.name, ignoreCase = true)
+              }
+              if (match != null) {
+                if (match.totalSpending != cc.totalSpending || match.visitsCount != cc.visitsCount || match.name != cc.name) {
+                  repository.updateCustomer(
+                    match.copy(
+                      name = cc.name,
+                      phone = cc.phone,
+                      email = cc.email,
+                      address = cc.address,
+                      totalSpending = cc.totalSpending,
+                      visitsCount = cc.visitsCount
+                    )
+                  )
+                }
+              } else {
+                repository.insertCustomer(
+                  CustomerEntity(
+                    name = cc.name,
+                    phone = cc.phone,
+                    email = cc.email,
+                    address = cc.address,
+                    totalSpending = cc.totalSpending,
+                    visitsCount = cc.visitsCount
+                  )
+                )
+              }
+            }
+          }
+        }
+
+        launch {
+          cloudSyncRepository.observeWorkspaceTransactions(token, user.uid).collect { cloudTx ->
+            if (cloudTx.isEmpty()) return@collect
+            val localTx = repository.allTransactions.first()
+            for (ctx in cloudTx) {
+              val match = localTx.firstOrNull {
+                (ctx.localTxId > 0L && it.id == ctx.localTxId) ||
+                  (it.title == ctx.title && it.amount == ctx.amount && kotlin.math.abs(it.date - ctx.dateMillis) < 5000L)
+              }
+              if (match == null) {
+                repository.insertTransaction(
+                  TransactionEntity(
+                    type = ctx.type,
+                    title = ctx.title,
+                    amount = ctx.amount,
+                    paymentMethod = ctx.paymentMethod,
+                    date = ctx.dateMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+                  )
+                )
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

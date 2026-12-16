@@ -168,6 +168,9 @@ fun ManageDashboardScreen(viewModel: ElvoraViewModel) {
         ManagementSectionCard("My Location, Number & Google Map", Icons.Default.LocationOn, Color(0xFF1A73E8)) {
           viewModel.navigateTo(ElvoraScreen.Settings)
         }
+        ManagementSectionCard("Multi-Device Access & Share Link", Icons.Default.Share, ElvoraGreen) {
+          viewModel.navigateTo(ElvoraScreen.MultiDeviceShare)
+        }
         ManagementSectionCard("Table & Order Notification Sounds", Icons.AutoMirrored.Filled.VolumeUp, ElvoraPrimary) {
           viewModel.navigateTo(ElvoraScreen.SoundSettings)
         }

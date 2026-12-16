@@ -36,6 +36,7 @@ import com.example.ui.components.FullPhotoViewerDialog
 import com.example.ui.components.StaffAvatar
 import com.example.ui.components.rememberPhotoPickerController
 import com.example.ui.theme.*
+import com.example.ui.viewmodel.ElvoraScreen
 import com.example.ui.viewmodel.ElvoraViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -111,6 +112,16 @@ fun StaffScreen(viewModel: ElvoraViewModel) {
           }
         },
         actions = {
+          IconButton(
+            onClick = { viewModel.navigateTo(ElvoraScreen.MultiDeviceShare) },
+            modifier = Modifier.testTag("staff_multi_device_share_button")
+          ) {
+            Icon(
+              imageVector = Icons.Default.Devices,
+              contentDescription = "Multi-Device Access & Share",
+              tint = ElvoraGreen
+            )
+          }
           IconButton(
             onClick = { showPhotoGalleryMode = !showPhotoGalleryMode },
             modifier = Modifier.testTag("toggle_staff_photos_view")

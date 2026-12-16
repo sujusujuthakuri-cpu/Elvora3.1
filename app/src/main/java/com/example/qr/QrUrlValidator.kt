@@ -115,4 +115,36 @@ object QrUrlValidator {
     }
     return Result.success("$validatedBase/?$params")
   }
+
+  fun buildPlatformPortalUrl(
+    baseUrl: String,
+    restaurantToken: String? = null
+  ): Result<String> {
+    val validatedBase = validatePublicMenuBaseUrl(baseUrl).getOrElse { return Result.failure(it) }
+    val rawToken = restaurantToken?.trim().orEmpty()
+    if (rawToken.isBlank()) {
+      return Result.success("$validatedBase/manage.html")
+    }
+    val cleanToken = sanitizeToken(rawToken, "elvora-1")
+    if (!TOKEN_REGEX.matches(cleanToken)) {
+      return Result.failure(IllegalArgumentException("Invalid workspace token '$cleanToken'."))
+    }
+    val encodedToken = URLEncoder.encode(cleanToken, StandardCharsets.UTF_8.name())
+    return Result.success("$validatedBase/manage.html?r=$encodedToken")
+  }
+
+  fun buildPortalShareMessage(restaurantName: String, portalUrl: String): String {
+    val cleanName = restaurantName.trim().ifBlank { "ELVORA Cafe" }
+    return "Open $cleanName on ELVORA (Mobile, Tablet & Desktop):\n$portalUrl\n\nSign in with your authorized email or Google account to manage live orders, kitchen display, tables, and inventory."
+  }
+
+  fun buildWhatsAppShareUrl(shareText: String): String {
+    val encoded = URLEncoder.encode(shareText, StandardCharsets.UTF_8.name())
+    return "https://wa.me/?text=$encoded"
+  }
+
+  fun buildSmsShareUri(shareText: String): String {
+    val encoded = URLEncoder.encode(shareText, StandardCharsets.UTF_8.name()).replace("+", "%20")
+    return "sms:?body=$encoded"
+  }
 }

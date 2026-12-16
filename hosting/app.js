@@ -765,6 +765,9 @@ async function submitCustomerOrder() {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
+    if (Array.isArray(state.restaurant.memberUids) && state.restaurant.memberUids.length > 0) {
+      payload.memberUids = state.restaurant.memberUids.slice(0, 50);
+    }
     if (customerName) payload.customerName = customerName.slice(0, 80);
     if (customerPhone) payload.customerPhone = customerPhone.slice(0, 30);
     if (specialInstructions) payload.specialInstructions = specialInstructions.slice(0, 300);

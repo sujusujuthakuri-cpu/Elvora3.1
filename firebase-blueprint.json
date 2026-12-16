@@ -2,7 +2,7 @@
   "entities": {
     "RestaurantTenant": {
       "title": "RestaurantTenant",
-      "description": "Public storefront and ownership metadata for an ELVORA restaurant/cafe",
+      "description": "Public storefront and multi-device ownership/RBAC metadata for an ELVORA restaurant/cafe",
       "type": "object",
       "properties": {
         "restaurantToken": { "type": "string" },
@@ -19,6 +19,8 @@
         "googleMapsUrl": { "type": "string" },
         "publicBaseUrl": { "type": "string" },
         "tableOptions": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "memberRoles": { "type": "object" },
         "active": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -38,7 +40,7 @@
     },
     "MenuItem": {
       "title": "MenuItem",
-      "description": "Synced menu item displayed on the customer digital menu",
+      "description": "Synced menu item displayed on the customer digital menu and management portal",
       "type": "object",
       "properties": {
         "ownerUid": { "type": "string" },
@@ -122,6 +124,7 @@
         "orderNumber": { "type": "string" },
         "restaurantToken": { "type": "string" },
         "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
         "localRestaurantId": { "type": "integer" },
         "qrId": { "type": "string" },
         "tableNumber": { "type": "string" },
@@ -168,20 +171,227 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AuthorizedEmail": {
+      "title": "AuthorizedEmail",
+      "description": "Email-based role authorization entry inside a restaurant workspace",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "restaurantToken": { "type": "string" },
+        "email": { "type": "string" },
+        "name": { "type": "string" },
+        "role": { "type": "string", "enum": ["Manager", "Cashier", "Chef", "Waiter"] },
+        "status": { "type": "string", "enum": ["Active", "Revoked"] },
+        "managerUids": { "type": "array" },
+        "claimedUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "restaurantToken", "email", "name", "role", "status", "createdAt", "updatedAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Top-level lookup record allowing invited staff devices to discover authorized workspaces",
+      "type": "object",
+      "properties": {
+        "restaurantToken": { "type": "string" },
+        "restaurantName": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "email": { "type": "string" },
+        "name": { "type": "string" },
+        "role": { "type": "string", "enum": ["Manager", "Cashier", "Chef", "Waiter"] },
+        "status": { "type": "string", "enum": ["Pending", "Active", "Revoked"] },
+        "managerUids": { "type": "array" },
+        "claimedUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["restaurantToken", "restaurantName", "ownerUid", "email", "name", "role", "status", "createdAt", "updatedAt"]
+    },
+    "TableRecord": {
+      "title": "TableRecord",
+      "description": "Synchronized dining table and live occupancy state",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "restaurantToken": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "memberEmails": { "type": "array" },
+        "localTableId": { "type": "integer" },
+        "tableNumber": { "type": "string" },
+        "tableName": { "type": "string" },
+        "capacity": { "type": "integer" },
+        "area": { "type": "string" },
+        "status": { "type": "string", "enum": ["Available", "Occupied", "Reserved"] },
+        "currentOrderId": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "restaurantToken", "memberUids", "tableNumber", "tableName", "capacity", "area", "status", "createdAt", "updatedAt"]
+    },
+    "PosOrder": {
+      "title": "PosOrder",
+      "description": "Synchronized POS & KDS order synced across Android and Web devices",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "restaurantToken": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "memberEmails": { "type": "array" },
+        "localOrderId": { "type": "integer" },
+        "localRestaurantId": { "type": "integer" },
+        "orderNumber": { "type": "string" },
+        "orderType": { "type": "string", "enum": ["Dine-in", "Takeaway", "Delivery", "Counter"] },
+        "tableName": { "type": "string" },
+        "customerName": { "type": "string" },
+        "itemsSummary": { "type": "string" },
+        "totalAmount": { "type": "number" },
+        "discount": { "type": "number" },
+        "tax": { "type": "number" },
+        "status": { "type": "string", "enum": ["Active", "KOT", "Ready", "Completed", "Cancelled"] },
+        "paymentMethod": { "type": "string" },
+        "timestampMillis": { "type": "integer" },
+        "startTimeMillis": { "type": "integer" },
+        "prepDurationMinutes": { "type": "integer" },
+        "delayed": { "type": "boolean" },
+        "sourceDevice": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "restaurantToken", "memberUids", "orderNumber", "orderType", "tableName", "itemsSummary", "totalAmount", "discount", "tax", "status", "paymentMethod", "timestampMillis", "prepDurationMinutes", "delayed", "createdAt", "updatedAt"]
+    },
+    "InventoryRecord": {
+      "title": "InventoryRecord",
+      "description": "Synchronized inventory stock and threshold alert item",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "restaurantToken": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "memberEmails": { "type": "array" },
+        "localInventoryId": { "type": "integer" },
+        "itemName": { "type": "string" },
+        "category": { "type": "string" },
+        "currentStock": { "type": "integer" },
+        "minStock": { "type": "integer" },
+        "unit": { "type": "string" },
+        "unitPrice": { "type": "number" },
+        "supplierName": { "type": "string" },
+        "expiryDate": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "restaurantToken", "memberUids", "itemName", "category", "currentStock", "minStock", "unit", "unitPrice", "supplierName", "createdAt", "updatedAt"]
+    },
+    "StaffRecord": {
+      "title": "StaffRecord",
+      "description": "Privileged staff roster, attendance, and salary record (Owner and Manager only)",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "restaurantToken": { "type": "string" },
+        "privilegedUids": { "type": "array" },
+        "privilegedEmails": { "type": "array" },
+        "localStaffId": { "type": "integer" },
+        "name": { "type": "string" },
+        "role": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "status": { "type": "string" },
+        "salary": { "type": "number" },
+        "attendance": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "restaurantToken", "privilegedUids", "name", "role", "status", "salary", "attendance", "createdAt", "updatedAt"]
+    },
+    "CustomerRecord": {
+      "title": "CustomerRecord",
+      "description": "Synchronized cafe CRM customer record (Owner, Manager, Cashier)",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "restaurantToken": { "type": "string" },
+        "financeUids": { "type": "array" },
+        "financeEmails": { "type": "array" },
+        "localCustomerId": { "type": "integer" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "address": { "type": "string" },
+        "totalSpending": { "type": "number" },
+        "visitsCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "restaurantToken", "financeUids", "name", "totalSpending", "visitsCount", "createdAt", "updatedAt"]
+    },
+    "TransactionRecord": {
+      "title": "TransactionRecord",
+      "description": "Synchronized income, expense, purchase, and sale ledger entry (Owner, Manager, Cashier)",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "restaurantToken": { "type": "string" },
+        "financeUids": { "type": "array" },
+        "financeEmails": { "type": "array" },
+        "localTxId": { "type": "integer" },
+        "type": { "type": "string", "enum": ["Income", "Expense", "Purchase", "Sale"] },
+        "title": { "type": "string" },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string" },
+        "dateMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "restaurantToken", "financeUids", "type", "title", "amount", "paymentMethod", "dateMillis", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/restaurants/{restaurantId}": {
       "schema": "RestaurantTenant",
-      "description": "Public storefront info and owner link for ELVORA cafes/restaurants"
+      "description": "Public storefront info, owner link, and team RBAC membership for ELVORA cafes/restaurants"
+    },
+    "/restaurants/{restaurantId}/authorized_emails/{emailDocId}": {
+      "schema": "AuthorizedEmail",
+      "description": "Role authorization entries keyed by lowercase email"
     },
     "/restaurants/{restaurantId}/menu_items/{itemId}": {
       "schema": "MenuItem",
-      "description": "Cloud-synced menu catalog items for external QR web ordering"
+      "description": "Cloud-synced menu catalog items for external QR web ordering and management portal"
     },
     "/restaurants/{restaurantId}/qr_codes/{qrId}": {
       "schema": "QrCodeConfig",
       "description": "Active/deactivated QR destinations per table or restaurant-wide"
+    },
+    "/restaurants/{restaurantId}/tables/{tableId}": {
+      "schema": "TableRecord",
+      "description": "Multi-device dining tables and occupancy statuses"
+    },
+    "/restaurants/{restaurantId}/pos_orders/{orderId}": {
+      "schema": "PosOrder",
+      "description": "Multi-device POS & KDS orders synced in real time"
+    },
+    "/restaurants/{restaurantId}/inventory/{itemId}": {
+      "schema": "InventoryRecord",
+      "description": "Multi-device inventory items & low-stock alerts"
+    },
+    "/restaurants/{restaurantId}/staff/{staffId}": {
+      "schema": "StaffRecord",
+      "description": "Privileged staff roster & payroll records (Owner/Manager only)"
+    },
+    "/restaurants/{restaurantId}/customers/{customerId}": {
+      "schema": "CustomerRecord",
+      "description": "Multi-device customer directory & spend totals"
+    },
+    "/restaurants/{restaurantId}/transactions/{txId}": {
+      "schema": "TransactionRecord",
+      "description": "Multi-device finance & expense ledger entries"
+    },
+    "/staff_invites/{inviteId}": {
+      "schema": "StaffInvite",
+      "description": "Staff multi-device invite lookup records"
     },
     "/customer_orders/{orderId}": {
       "schema": "CustomerOrder",

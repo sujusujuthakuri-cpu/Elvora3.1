@@ -12,6 +12,16 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isEmailVerified() {
+      return isSignedIn() &&
+             request.auth.token.email != null &&
+             request.auth.token.email_verified == true;
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -24,8 +34,59 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidEmailDocId(id) {
+      return id is string && id.size() >= 5 && id.size() <= 120 && id.matches('^[a-z0-9._+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
     function isValidTimestamp(ts) {
       return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidUidList(arr) {
+      return arr is list && arr.size() >= 1 && arr.size() <= 50;
+    }
+
+    function isOptionalUidList(arr) {
+      return arr is list && arr.size() <= 50;
+    }
+
+    function isOptionalEmailList(arr) {
+      return arr is list && arr.size() <= 50;
+    }
+
+    function isValidStaffRole(role) {
+      return role in ['Manager', 'Cashier', 'Chef', 'Waiter'];
+    }
+
+    // Single-document parent restaurant lookups (ONLY used in get/create/update/delete, NEVER in allow list)
+    function restExists(restaurantId) {
+      return exists(/databases/$(database)/documents/restaurants/$(restaurantId));
+    }
+
+    function restData(restaurantId) {
+      return get(/databases/$(database)/documents/restaurants/$(restaurantId)).data;
+    }
+
+    function isRestOwner(restaurantId) {
+      return isSignedIn() && restExists(restaurantId) && restData(restaurantId).ownerUid == request.auth.uid;
+    }
+
+    function isRestManager(restaurantId) {
+      return isSignedIn() && restExists(restaurantId) && (
+        restData(restaurantId).ownerUid == request.auth.uid ||
+        ('memberRoles' in restData(restaurantId) &&
+         request.auth.uid in restData(restaurantId).memberRoles &&
+         restData(restaurantId).memberRoles[request.auth.uid] == 'Manager')
+      );
+    }
+
+    function hasRestRole(restaurantId, roles) {
+      return isSignedIn() && restExists(restaurantId) && (
+        restData(restaurantId).ownerUid == request.auth.uid ||
+        ('memberRoles' in restData(restaurantId) &&
+         request.auth.uid in restData(restaurantId).memberRoles &&
+         restData(restaurantId).memberRoles[request.auth.uid] in roles)
+      );
     }
 
     // --- Validation Helpers ---
@@ -45,6 +106,8 @@ service cloud.firestore {
              (!('googleMapsUrl' in data) || (data.googleMapsUrl is string && data.googleMapsUrl.size() <= 500)) &&
              (!('publicBaseUrl' in data) || (data.publicBaseUrl is string && data.publicBaseUrl.size() <= 250)) &&
              (!('tableOptions' in data) || (data.tableOptions is list && data.tableOptions.size() <= 100 && (data.tableOptions.size() == 0 || data.tableOptions[0] is string))) &&
+             (!('memberUids' in data) || (isValidUidList(data.memberUids) && data.ownerUid in data.memberUids)) &&
+             (!('memberRoles' in data) || (data.memberRoles is map && data.memberRoles.keys().size() <= 50)) &&
              data.active is bool;
     }
 
@@ -91,6 +154,7 @@ service cloud.firestore {
       return data.orderNumber is string && data.orderNumber.size() >= 3 && data.orderNumber.size() <= 40 &&
              data.restaurantToken is string && data.restaurantToken.size() >= 2 && data.restaurantToken.size() <= 64 &&
              data.ownerUid is string && data.ownerUid.size() >= 6 && data.ownerUid.size() <= 128 &&
+             (!('memberUids' in data) || isOptionalUidList(data.memberUids)) &&
              data.localRestaurantId is int && data.localRestaurantId >= 1 &&
              data.qrId is string && data.qrId.size() >= 2 && data.qrId.size() <= 128 &&
              data.tableNumber is string && data.tableNumber.size() <= 40 &&
@@ -113,15 +177,142 @@ service cloud.firestore {
              data.source is string && data.source.size() >= 2 && data.source.size() <= 40;
     }
 
+    function isValidAuthorizedEmail(data, emailDocId) {
+      return data.ownerUid is string && data.ownerUid.size() >= 6 && data.ownerUid.size() <= 128 &&
+             data.restaurantToken is string && data.restaurantToken.size() >= 2 && data.restaurantToken.size() <= 64 &&
+             data.email is string && data.email == emailDocId && isValidEmailDocId(data.email) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             isValidStaffRole(data.role) &&
+             data.status in ['Active', 'Revoked'] &&
+             (!('managerUids' in data) || isOptionalUidList(data.managerUids)) &&
+             (!('claimedUid' in data) || (data.claimedUid is string && data.claimedUid.size() <= 128));
+    }
+
+    function isValidStaffInvite(data) {
+      return data.restaurantToken is string && data.restaurantToken.size() >= 2 && data.restaurantToken.size() <= 64 &&
+             data.restaurantName is string && data.restaurantName.size() >= 1 && data.restaurantName.size() <= 120 &&
+             data.ownerUid is string && data.ownerUid.size() >= 6 && data.ownerUid.size() <= 128 &&
+             isValidEmailDocId(data.email) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             isValidStaffRole(data.role) &&
+             data.status in ['Pending', 'Active', 'Revoked'] &&
+             (!('managerUids' in data) || isOptionalUidList(data.managerUids)) &&
+             (!('claimedUid' in data) || (data.claimedUid is string && data.claimedUid.size() <= 128));
+    }
+
+    function isValidTableRecord(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 6 && data.ownerUid.size() <= 128 &&
+             data.restaurantToken is string && data.restaurantToken.size() >= 2 && data.restaurantToken.size() <= 64 &&
+             isValidUidList(data.memberUids) && data.ownerUid in data.memberUids &&
+             (!('memberEmails' in data) || isOptionalEmailList(data.memberEmails)) &&
+             (!('localTableId' in data) || (data.localTableId is int && data.localTableId >= 0)) &&
+             data.tableNumber is string && data.tableNumber.size() >= 1 && data.tableNumber.size() <= 40 &&
+             data.tableName is string && data.tableName.size() >= 1 && data.tableName.size() <= 80 &&
+             data.capacity is int && data.capacity >= 1 && data.capacity <= 50 &&
+             data.area is string && data.area.size() >= 1 && data.area.size() <= 60 &&
+             data.status in ['Available', 'Occupied', 'Reserved'] &&
+             (!('currentOrderId' in data) || (data.currentOrderId is int && data.currentOrderId >= 0));
+    }
+
+    function isValidPosOrder(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 6 && data.ownerUid.size() <= 128 &&
+             data.restaurantToken is string && data.restaurantToken.size() >= 2 && data.restaurantToken.size() <= 64 &&
+             isValidUidList(data.memberUids) && data.ownerUid in data.memberUids &&
+             (!('memberEmails' in data) || isOptionalEmailList(data.memberEmails)) &&
+             (!('localOrderId' in data) || (data.localOrderId is int && data.localOrderId >= 0)) &&
+             (!('localRestaurantId' in data) || (data.localRestaurantId is int && data.localRestaurantId >= 1)) &&
+             data.orderNumber is string && data.orderNumber.size() >= 2 && data.orderNumber.size() <= 40 &&
+             data.orderType in ['Dine-in', 'Takeaway', 'Delivery', 'Counter'] &&
+             data.tableName is string && data.tableName.size() >= 1 && data.tableName.size() <= 80 &&
+             (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 100)) &&
+             data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 1500 &&
+             (data.totalAmount is number) && data.totalAmount >= 0 && data.totalAmount <= 10000000 &&
+             (data.discount is number) && data.discount >= 0 && data.discount <= 5000000 &&
+             (data.tax is number) && data.tax >= 0 && data.tax <= 5000000 &&
+             data.status in ['Active', 'KOT', 'Ready', 'Completed', 'Cancelled'] &&
+             data.paymentMethod is string && data.paymentMethod.size() >= 2 && data.paymentMethod.size() <= 40 &&
+             data.timestampMillis is int && data.timestampMillis >= 0 &&
+             (!('startTimeMillis' in data) || (data.startTimeMillis is int && data.startTimeMillis >= 0)) &&
+             data.prepDurationMinutes is int && data.prepDurationMinutes >= 1 && data.prepDurationMinutes <= 240 &&
+             data.delayed is bool &&
+             (!('sourceDevice' in data) || (data.sourceDevice is string && data.sourceDevice.size() <= 40));
+    }
+
+    function isValidInventoryRecord(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 6 && data.ownerUid.size() <= 128 &&
+             data.restaurantToken is string && data.restaurantToken.size() >= 2 && data.restaurantToken.size() <= 64 &&
+             isValidUidList(data.memberUids) && data.ownerUid in data.memberUids &&
+             (!('memberEmails' in data) || isOptionalEmailList(data.memberEmails)) &&
+             (!('localInventoryId' in data) || (data.localInventoryId is int && data.localInventoryId >= 0)) &&
+             data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 120 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.currentStock is int && data.currentStock >= 0 && data.currentStock <= 10000000 &&
+             data.minStock is int && data.minStock >= 0 && data.minStock <= 10000000 &&
+             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
+             (data.unitPrice is number) && data.unitPrice >= 0 && data.unitPrice <= 10000000 &&
+             data.supplierName is string && data.supplierName.size() <= 120 &&
+             (!('expiryDate' in data) || (data.expiryDate is string && data.expiryDate.size() <= 40));
+    }
+
+    function isValidStaffRecord(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 6 && data.ownerUid.size() <= 128 &&
+             data.restaurantToken is string && data.restaurantToken.size() >= 2 && data.restaurantToken.size() <= 64 &&
+             isValidUidList(data.privilegedUids) && data.ownerUid in data.privilegedUids &&
+             (!('privilegedEmails' in data) || isOptionalEmailList(data.privilegedEmails)) &&
+             (!('localStaffId' in data) || (data.localStaffId is int && data.localStaffId >= 0)) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.role is string && data.role.size() >= 2 && data.role.size() <= 40 &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             data.status in ['Active', 'On Leave', 'Inactive'] &&
+             (data.salary is number) && data.salary >= 0 && data.salary <= 100000000 &&
+             data.attendance is string && data.attendance.size() >= 1 && data.attendance.size() <= 40;
+    }
+
+    function isValidCustomerRecord(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 6 && data.ownerUid.size() <= 128 &&
+             data.restaurantToken is string && data.restaurantToken.size() >= 2 && data.restaurantToken.size() <= 64 &&
+             isValidUidList(data.financeUids) && data.ownerUid in data.financeUids &&
+             (!('financeEmails' in data) || isOptionalEmailList(data.financeEmails)) &&
+             (!('localCustomerId' in data) || (data.localCustomerId is int && data.localCustomerId >= 0)) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
+             (data.totalSpending is number) && data.totalSpending >= 0 && data.totalSpending <= 100000000 &&
+             data.visitsCount is int && data.visitsCount >= 0 && data.visitsCount <= 1000000;
+    }
+
+    function isValidTransactionRecord(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 6 && data.ownerUid.size() <= 128 &&
+             data.restaurantToken is string && data.restaurantToken.size() >= 2 && data.restaurantToken.size() <= 64 &&
+             isValidUidList(data.financeUids) && data.ownerUid in data.financeUids &&
+             (!('financeEmails' in data) || isOptionalEmailList(data.financeEmails)) &&
+             (!('localTxId' in data) || (data.localTxId is int && data.localTxId >= 0)) &&
+             data.type in ['Income', 'Expense', 'Purchase', 'Sale'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             (data.amount is number) && data.amount >= 0 && data.amount <= 100000000 &&
+             data.paymentMethod is string && data.paymentMethod.size() >= 2 && data.paymentMethod.size() <= 40 &&
+             data.dateMillis is int && data.dateMillis >= 0;
+    }
+
     // --- Collection Rules ---
 
     match /restaurants/{restaurantId} {
-      // Customers can fetch a single active restaurant storefront by ID (token) to display the digital menu
-      allow get: if isValidId(restaurantId) &&
-                    (existing().active == true || (isSignedIn() && existing().ownerUid == request.auth.uid));
+      // Customers can fetch a single active restaurant storefront by ID (token); owners and team members can always read
+      allow get: if isValidId(restaurantId) && (
+                    existing().active == true ||
+                    (isSignedIn() && (
+                      existing().ownerUid == request.auth.uid ||
+                      ('memberUids' in existing() && request.auth.uid in existing().memberUids)
+                    ))
+                  );
 
-      // Owners can list only their own restaurants
-      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      // Owners and authorized team members can list ONLY restaurants containing their uid (zero get() calls)
+      allow list: if isSignedIn() && (
+                     existing().ownerUid == request.auth.uid ||
+                     ('memberUids' in existing() && request.auth.uid in existing().memberUids)
+                   );
 
       allow create: if isSignedIn() &&
                        isValidId(restaurantId) &&
@@ -135,7 +326,7 @@ service cloud.firestore {
                          'restaurantToken', 'ownerUid', 'localRestaurantId', 'restaurantName',
                          'restaurantType', 'city', 'address', 'phone', 'currency', 'currencySymbol',
                          'taxRatePercent', 'googleMapsUrl', 'publicBaseUrl', 'tableOptions',
-                         'active', 'createdAt', 'updatedAt'
+                         'memberUids', 'memberRoles', 'active', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidTimestamp(incoming().createdAt) &&
                        isValidTimestamp(incoming().updatedAt) &&
@@ -143,21 +334,107 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(restaurantId) &&
-                       existing().ownerUid == request.auth.uid &&
                        incoming().ownerUid == existing().ownerUid &&
                        incoming().restaurantToken == existing().restaurantToken &&
                        incoming().createdAt == existing().createdAt &&
                        isValidTimestamp(incoming().updatedAt) &&
                        isValidRestaurant(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'localRestaurantId', 'restaurantName', 'restaurantType', 'city', 'address',
-                         'phone', 'currency', 'currencySymbol', 'taxRatePercent', 'googleMapsUrl',
-                         'publicBaseUrl', 'tableOptions', 'active', 'updatedAt'
-                       ]);
+                       (
+                         // Owner full operational & team update
+                         (
+                           existing().ownerUid == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'localRestaurantId', 'restaurantName', 'restaurantType', 'city', 'address',
+                             'phone', 'currency', 'currencySymbol', 'taxRatePercent', 'googleMapsUrl',
+                             'publicBaseUrl', 'tableOptions', 'memberUids', 'memberRoles', 'active', 'updatedAt'
+                           ])
+                         ) ||
+                         // Verified Manager operational & team update (cannot change active flag or owner)
+                         (
+                           'memberRoles' in existing() &&
+                           request.auth.uid in existing().memberRoles &&
+                           existing().memberRoles[request.auth.uid] == 'Manager' &&
+                           incoming().active == existing().active &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'restaurantName', 'restaurantType', 'city', 'address',
+                             'phone', 'currency', 'currencySymbol', 'taxRatePercent', 'googleMapsUrl',
+                             'publicBaseUrl', 'tableOptions', 'memberUids', 'memberRoles', 'updatedAt'
+                           ])
+                         ) ||
+                         // Invited verified-email user self-claims membership using /authorized_emails/{emailLower}
+                         (
+                           isEmailVerified() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'memberUids', 'memberRoles', 'updatedAt'
+                           ]) &&
+                           exists(/databases/$(database)/documents/restaurants/$(restaurantId)/authorized_emails/$(authEmailLower())) &&
+                           get(/databases/$(database)/documents/restaurants/$(restaurantId)/authorized_emails/$(authEmailLower())).data.status == 'Active' &&
+                           request.auth.uid in incoming().memberUids &&
+                           (!('memberUids' in existing()) || incoming().memberUids.hasAll(existing().memberUids)) &&
+                           incoming().memberUids.size() <= (existing().get('memberUids', []).size() + 1) &&
+                           incoming().memberRoles is map &&
+                           incoming().memberRoles[request.auth.uid] == get(/databases/$(database)/documents/restaurants/$(restaurantId)/authorized_emails/$(authEmailLower())).data.role &&
+                           (!('memberRoles' in existing()) || incoming().memberRoles.diff(existing().memberRoles).affectedKeys().hasOnly([request.auth.uid]))
+                         )
+                       );
 
       allow delete: if isSignedIn() &&
                        isValidId(restaurantId) &&
                        existing().ownerUid == request.auth.uid;
+
+      // Authorized emails for multi-device RBAC (doc ID = lowercase email)
+      match /authorized_emails/{emailDocId} {
+        allow get: if isValidId(restaurantId) && isValidEmailDocId(emailDocId) && isSignedIn() && (
+                      existing().ownerUid == request.auth.uid ||
+                      ('managerUids' in existing() && request.auth.uid in existing().managerUids) ||
+                      (isEmailVerified() && emailDocId == authEmailLower())
+                    );
+
+        // Zero get() calls in list
+        allow list: if isValidId(restaurantId) && isSignedIn() && (
+                       existing().ownerUid == request.auth.uid ||
+                       ('managerUids' in existing() && request.auth.uid in existing().managerUids)
+                     );
+
+        allow create: if isValidId(restaurantId) && isValidEmailDocId(emailDocId) &&
+                         isRestManager(restaurantId) &&
+                         incoming().ownerUid == restData(restaurantId).ownerUid &&
+                         incoming().restaurantToken == restaurantId &&
+                         incoming().keys().hasAll([
+                           'ownerUid', 'restaurantToken', 'email', 'name', 'role', 'status', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'ownerUid', 'restaurantToken', 'email', 'name', 'role', 'status', 'managerUids', 'claimedUid', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidAuthorizedEmail(incoming(), emailDocId);
+
+        allow update: if isValidId(restaurantId) && isValidEmailDocId(emailDocId) &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().restaurantToken == existing().restaurantToken &&
+                         incoming().email == existing().email &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidAuthorizedEmail(incoming(), emailDocId) &&
+                         (
+                           (
+                             isRestManager(restaurantId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'name', 'role', 'status', 'managerUids', 'claimedUid', 'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             isEmailVerified() &&
+                             emailDocId == authEmailLower() &&
+                             existing().status == 'Active' &&
+                             incoming().claimedUid == request.auth.uid &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['claimedUid', 'updatedAt'])
+                           )
+                         );
+
+        allow delete: if isValidId(restaurantId) && isValidEmailDocId(emailDocId) && isRestManager(restaurantId);
+      }
 
       // Menu catalog items under a restaurant (publicly readable so QR web menu loads without login)
       match /menu_items/{itemId} {
@@ -167,7 +444,8 @@ service cloud.firestore {
         allow create: if isSignedIn() &&
                          isValidId(restaurantId) &&
                          isValidId(itemId) &&
-                         incoming().ownerUid == request.auth.uid &&
+                         isRestManager(restaurantId) &&
+                         incoming().ownerUid == restData(restaurantId).ownerUid &&
                          incoming().restaurantToken == restaurantId &&
                          incoming().keys().hasAll([
                            'ownerUid', 'restaurantToken', 'localItemId', 'name', 'category',
@@ -184,14 +462,12 @@ service cloud.firestore {
                          ]) &&
                          isValidTimestamp(incoming().createdAt) &&
                          isValidTimestamp(incoming().updatedAt) &&
-                         isValidMenuItem(incoming()) &&
-                         exists(/databases/$(database)/documents/restaurants/$(restaurantId)) &&
-                         get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerUid == request.auth.uid;
+                         isValidMenuItem(incoming());
 
         allow update: if isSignedIn() &&
                          isValidId(restaurantId) &&
                          isValidId(itemId) &&
-                         existing().ownerUid == request.auth.uid &&
+                         (existing().ownerUid == request.auth.uid || isRestManager(restaurantId)) &&
                          incoming().ownerUid == existing().ownerUid &&
                          incoming().restaurantToken == existing().restaurantToken &&
                          incoming().createdAt == existing().createdAt &&
@@ -208,10 +484,10 @@ service cloud.firestore {
         allow delete: if isSignedIn() &&
                          isValidId(restaurantId) &&
                          isValidId(itemId) &&
-                         existing().ownerUid == request.auth.uid;
+                         (existing().ownerUid == request.auth.uid || isRestManager(restaurantId));
       }
 
-      // QR codes under a restaurant (public single-doc get so web menu validates active QR; owner-only list & writes)
+      // QR codes under a restaurant (public single-doc get so web menu validates active QR; owner/manager list & writes)
       match /qr_codes/{qrId} {
         allow get: if isValidId(restaurantId) && isValidId(qrId);
         allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
@@ -219,7 +495,8 @@ service cloud.firestore {
         allow create: if isSignedIn() &&
                          isValidId(restaurantId) &&
                          isValidId(qrId) &&
-                         incoming().ownerUid == request.auth.uid &&
+                         isRestManager(restaurantId) &&
+                         incoming().ownerUid == restData(restaurantId).ownerUid &&
                          incoming().restaurantToken == restaurantId &&
                          incoming().qrToken == qrId &&
                          incoming().keys().hasAll([
@@ -232,14 +509,12 @@ service cloud.firestore {
                          ]) &&
                          isValidTimestamp(incoming().createdAt) &&
                          isValidTimestamp(incoming().updatedAt) &&
-                         isValidQrCode(incoming()) &&
-                         exists(/databases/$(database)/documents/restaurants/$(restaurantId)) &&
-                         get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.ownerUid == request.auth.uid;
+                         isValidQrCode(incoming());
 
         allow update: if isSignedIn() &&
                          isValidId(restaurantId) &&
                          isValidId(qrId) &&
-                         existing().ownerUid == request.auth.uid &&
+                         (existing().ownerUid == request.auth.uid || isRestManager(restaurantId)) &&
                          incoming().ownerUid == existing().ownerUid &&
                          incoming().restaurantToken == existing().restaurantToken &&
                          incoming().qrToken == existing().qrToken &&
@@ -254,18 +529,417 @@ service cloud.firestore {
         allow delete: if isSignedIn() &&
                          isValidId(restaurantId) &&
                          isValidId(qrId) &&
-                         existing().ownerUid == request.auth.uid;
+                         (existing().ownerUid == request.auth.uid || isRestManager(restaurantId));
       }
+
+      // Dining Tables (all authenticated workspace members can read; Owner/Manager full write; Cashier/Waiter status update)
+      match /tables/{tableId} {
+        allow get: if isValidId(restaurantId) && isValidId(tableId) && isSignedIn() && (
+                       existing().ownerUid == request.auth.uid ||
+                       request.auth.uid in existing().memberUids ||
+                       (isEmailVerified() && 'memberEmails' in existing() && authEmailLower() in existing().memberEmails)
+                     );
+
+        allow list: if isValidId(restaurantId) && isSignedIn() && (
+                        existing().ownerUid == request.auth.uid ||
+                        request.auth.uid in existing().memberUids ||
+                        (isEmailVerified() && 'memberEmails' in existing() && authEmailLower() in existing().memberEmails)
+                      );
+
+        allow create: if isValidId(restaurantId) && isValidId(tableId) &&
+                         isRestManager(restaurantId) &&
+                         incoming().ownerUid == restData(restaurantId).ownerUid &&
+                         incoming().restaurantToken == restaurantId &&
+                         incoming().keys().hasAll([
+                           'ownerUid', 'restaurantToken', 'memberUids', 'tableNumber', 'tableName',
+                           'capacity', 'area', 'status', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'ownerUid', 'restaurantToken', 'memberUids', 'memberEmails', 'localTableId',
+                           'tableNumber', 'tableName', 'capacity', 'area', 'status', 'currentOrderId',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidTableRecord(incoming());
+
+        allow update: if isValidId(restaurantId) && isValidId(tableId) &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().restaurantToken == existing().restaurantToken &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidTableRecord(incoming()) &&
+                         (
+                           (
+                             isRestManager(restaurantId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'memberUids', 'memberEmails', 'localTableId', 'tableNumber', 'tableName',
+                               'capacity', 'area', 'status', 'currentOrderId', 'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             hasRestRole(restaurantId, ['Cashier', 'Waiter']) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'status', 'currentOrderId', 'updatedAt'
+                             ])
+                           )
+                         );
+
+        allow delete: if isValidId(restaurantId) && isValidId(tableId) && isRestManager(restaurantId);
+      }
+
+      // Multi-device POS & KDS Orders
+      match /pos_orders/{orderId} {
+        allow get: if isValidId(restaurantId) && isValidId(orderId) && isSignedIn() && (
+                       existing().ownerUid == request.auth.uid ||
+                       request.auth.uid in existing().memberUids ||
+                       (isEmailVerified() && 'memberEmails' in existing() && authEmailLower() in existing().memberEmails)
+                     );
+
+        allow list: if isValidId(restaurantId) && isSignedIn() && (
+                        existing().ownerUid == request.auth.uid ||
+                        request.auth.uid in existing().memberUids ||
+                        (isEmailVerified() && 'memberEmails' in existing() && authEmailLower() in existing().memberEmails)
+                      );
+
+        allow create: if isValidId(restaurantId) && isValidId(orderId) &&
+                         hasRestRole(restaurantId, ['Owner', 'Manager', 'Cashier', 'Waiter']) &&
+                         incoming().ownerUid == restData(restaurantId).ownerUid &&
+                         incoming().restaurantToken == restaurantId &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll([
+                           'ownerUid', 'restaurantToken', 'memberUids', 'orderNumber', 'orderType',
+                           'tableName', 'itemsSummary', 'totalAmount', 'discount', 'tax', 'status',
+                           'paymentMethod', 'timestampMillis', 'prepDurationMinutes', 'delayed',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'ownerUid', 'restaurantToken', 'memberUids', 'memberEmails', 'localOrderId',
+                           'localRestaurantId', 'orderNumber', 'orderType', 'tableName', 'customerName',
+                           'itemsSummary', 'totalAmount', 'discount', 'tax', 'status', 'paymentMethod',
+                           'timestampMillis', 'startTimeMillis', 'prepDurationMinutes', 'delayed',
+                           'sourceDevice', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidPosOrder(incoming());
+
+        allow update: if isValidId(restaurantId) && isValidId(orderId) &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().restaurantToken == existing().restaurantToken &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidPosOrder(incoming()) &&
+                         (
+                           (
+                             isRestManager(restaurantId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'memberUids', 'memberEmails', 'localOrderId', 'orderType', 'tableName',
+                               'customerName', 'itemsSummary', 'totalAmount', 'discount', 'tax',
+                               'status', 'paymentMethod', 'prepDurationMinutes', 'delayed', 'sourceDevice', 'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             hasRestRole(restaurantId, ['Cashier', 'Chef', 'Waiter']) &&
+                             !(existing().status in ['Completed', 'Cancelled']) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'status', 'paymentMethod', 'delayed', 'prepDurationMinutes', 'sourceDevice', 'updatedAt'
+                             ])
+                           )
+                         );
+
+        allow delete: if isValidId(restaurantId) && isValidId(orderId) && isRestManager(restaurantId);
+      }
+
+      // Multi-device Inventory
+      match /inventory/{itemId} {
+        allow get: if isValidId(restaurantId) && isValidId(itemId) && isSignedIn() && (
+                       existing().ownerUid == request.auth.uid ||
+                       request.auth.uid in existing().memberUids ||
+                       (isEmailVerified() && 'memberEmails' in existing() && authEmailLower() in existing().memberEmails)
+                     );
+
+        allow list: if isValidId(restaurantId) && isSignedIn() && (
+                        existing().ownerUid == request.auth.uid ||
+                        request.auth.uid in existing().memberUids ||
+                        (isEmailVerified() && 'memberEmails' in existing() && authEmailLower() in existing().memberEmails)
+                      );
+
+        allow create: if isValidId(restaurantId) && isValidId(itemId) &&
+                         isRestManager(restaurantId) &&
+                         incoming().ownerUid == restData(restaurantId).ownerUid &&
+                         incoming().restaurantToken == restaurantId &&
+                         incoming().keys().hasAll([
+                           'ownerUid', 'restaurantToken', 'memberUids', 'itemName', 'category',
+                           'currentStock', 'minStock', 'unit', 'unitPrice', 'supplierName',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'ownerUid', 'restaurantToken', 'memberUids', 'memberEmails', 'localInventoryId',
+                           'itemName', 'category', 'currentStock', 'minStock', 'unit', 'unitPrice',
+                           'supplierName', 'expiryDate', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidInventoryRecord(incoming());
+
+        allow update: if isValidId(restaurantId) && isValidId(itemId) &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().restaurantToken == existing().restaurantToken &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidInventoryRecord(incoming()) &&
+                         (
+                           (
+                             isRestManager(restaurantId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'memberUids', 'memberEmails', 'localInventoryId', 'itemName', 'category',
+                               'currentStock', 'minStock', 'unit', 'unitPrice', 'supplierName',
+                               'expiryDate', 'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             hasRestRole(restaurantId, ['Chef']) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'currentStock', 'updatedAt'
+                             ])
+                           )
+                         );
+
+        allow delete: if isValidId(restaurantId) && isValidId(itemId) && isRestManager(restaurantId);
+      }
+
+      // Privileged Staff Roster & Payroll (Owner & Manager ONLY)
+      match /staff/{staffId} {
+        allow get: if isValidId(restaurantId) && isValidId(staffId) && isSignedIn() && (
+                       existing().ownerUid == request.auth.uid ||
+                       request.auth.uid in existing().privilegedUids ||
+                       (isEmailVerified() && 'privilegedEmails' in existing() && authEmailLower() in existing().privilegedEmails)
+                     );
+
+        allow list: if isValidId(restaurantId) && isSignedIn() && (
+                        existing().ownerUid == request.auth.uid ||
+                        request.auth.uid in existing().privilegedUids ||
+                        (isEmailVerified() && 'privilegedEmails' in existing() && authEmailLower() in existing().privilegedEmails)
+                      );
+
+        allow create: if isValidId(restaurantId) && isValidId(staffId) &&
+                         isRestManager(restaurantId) &&
+                         incoming().ownerUid == restData(restaurantId).ownerUid &&
+                         incoming().restaurantToken == restaurantId &&
+                         incoming().keys().hasAll([
+                           'ownerUid', 'restaurantToken', 'privilegedUids', 'name', 'role',
+                           'status', 'salary', 'attendance', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'ownerUid', 'restaurantToken', 'privilegedUids', 'privilegedEmails', 'localStaffId',
+                           'name', 'role', 'phone', 'email', 'status', 'salary', 'attendance',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidStaffRecord(incoming());
+
+        allow update: if isValidId(restaurantId) && isValidId(staffId) &&
+                         isRestManager(restaurantId) &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().restaurantToken == existing().restaurantToken &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidStaffRecord(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'privilegedUids', 'privilegedEmails', 'localStaffId', 'name', 'role',
+                           'phone', 'email', 'status', 'salary', 'attendance', 'updatedAt'
+                         ]);
+
+        allow delete: if isValidId(restaurantId) && isValidId(staffId) && isRestManager(restaurantId);
+      }
+
+      // Customer Directory (Owner, Manager, Cashier ONLY)
+      match /customers/{customerId} {
+        allow get: if isValidId(restaurantId) && isValidId(customerId) && isSignedIn() && (
+                       existing().ownerUid == request.auth.uid ||
+                       request.auth.uid in existing().financeUids ||
+                       (isEmailVerified() && 'financeEmails' in existing() && authEmailLower() in existing().financeEmails)
+                     );
+
+        allow list: if isValidId(restaurantId) && isSignedIn() && (
+                        existing().ownerUid == request.auth.uid ||
+                        request.auth.uid in existing().financeUids ||
+                        (isEmailVerified() && 'financeEmails' in existing() && authEmailLower() in existing().financeEmails)
+                      );
+
+        allow create: if isValidId(restaurantId) && isValidId(customerId) &&
+                         hasRestRole(restaurantId, ['Owner', 'Manager', 'Cashier']) &&
+                         incoming().ownerUid == restData(restaurantId).ownerUid &&
+                         incoming().restaurantToken == restaurantId &&
+                         incoming().keys().hasAll([
+                           'ownerUid', 'restaurantToken', 'financeUids', 'name',
+                           'totalSpending', 'visitsCount', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'ownerUid', 'restaurantToken', 'financeUids', 'financeEmails', 'localCustomerId',
+                           'name', 'phone', 'email', 'address', 'totalSpending', 'visitsCount',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidCustomerRecord(incoming());
+
+        allow update: if isValidId(restaurantId) && isValidId(customerId) &&
+                         hasRestRole(restaurantId, ['Owner', 'Manager', 'Cashier']) &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().restaurantToken == existing().restaurantToken &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidCustomerRecord(incoming()) &&
+                         (
+                           (
+                             isRestManager(restaurantId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'financeUids', 'financeEmails', 'localCustomerId', 'name', 'phone',
+                               'email', 'address', 'totalSpending', 'visitsCount', 'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'name', 'phone', 'email', 'address', 'totalSpending', 'visitsCount', 'updatedAt'
+                             ])
+                           )
+                         );
+
+        allow delete: if isValidId(restaurantId) && isValidId(customerId) && isRestManager(restaurantId);
+      }
+
+      // Finance & Transactions Ledger (Owner, Manager, Cashier ONLY)
+      match /transactions/{txId} {
+        allow get: if isValidId(restaurantId) && isValidId(txId) && isSignedIn() && (
+                       existing().ownerUid == request.auth.uid ||
+                       request.auth.uid in existing().financeUids ||
+                       (isEmailVerified() && 'financeEmails' in existing() && authEmailLower() in existing().financeEmails)
+                     );
+
+        allow list: if isValidId(restaurantId) && isSignedIn() && (
+                        existing().ownerUid == request.auth.uid ||
+                        request.auth.uid in existing().financeUids ||
+                        (isEmailVerified() && 'financeEmails' in existing() && authEmailLower() in existing().financeEmails)
+                      );
+
+        allow create: if isValidId(restaurantId) && isValidId(txId) &&
+                         hasRestRole(restaurantId, ['Owner', 'Manager', 'Cashier']) &&
+                         incoming().ownerUid == restData(restaurantId).ownerUid &&
+                         incoming().restaurantToken == restaurantId &&
+                         incoming().keys().hasAll([
+                           'ownerUid', 'restaurantToken', 'financeUids', 'type', 'title',
+                           'amount', 'paymentMethod', 'dateMillis', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'ownerUid', 'restaurantToken', 'financeUids', 'financeEmails', 'localTxId',
+                           'type', 'title', 'amount', 'paymentMethod', 'dateMillis', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidTransactionRecord(incoming());
+
+        allow update: if isValidId(restaurantId) && isValidId(txId) &&
+                         isRestManager(restaurantId) &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().restaurantToken == existing().restaurantToken &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidTransactionRecord(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'financeUids', 'financeEmails', 'localTxId', 'type', 'title',
+                           'amount', 'paymentMethod', 'dateMillis', 'updatedAt'
+                         ]);
+
+        allow delete: if isValidId(restaurantId) && isValidId(txId) && isRestManager(restaurantId);
+      }
+    }
+
+    // Top-level Staff Invite discovery documents (zero get() in allow list)
+    match /staff_invites/{inviteId} {
+      allow get: if isValidId(inviteId) && isSignedIn() && (
+                     existing().ownerUid == request.auth.uid ||
+                     ('managerUids' in existing() && request.auth.uid in existing().managerUids) ||
+                     (isEmailVerified() && existing().email == authEmailLower())
+                   );
+
+      allow list: if isSignedIn() && (
+                      existing().ownerUid == request.auth.uid ||
+                      ('managerUids' in existing() && request.auth.uid in existing().managerUids) ||
+                      (isEmailVerified() && existing().email == authEmailLower())
+                    );
+
+      allow create: if isValidId(inviteId) &&
+                       isSignedIn() &&
+                       (
+                         incoming().ownerUid == request.auth.uid ||
+                         isRestManager(incoming().restaurantToken)
+                       ) &&
+                       restExists(incoming().restaurantToken) &&
+                       incoming().ownerUid == restData(incoming().restaurantToken).ownerUid &&
+                       incoming().keys().hasAll([
+                         'restaurantToken', 'restaurantName', 'ownerUid', 'email',
+                         'name', 'role', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'restaurantToken', 'restaurantName', 'ownerUid', 'email',
+                         'name', 'role', 'status', 'managerUids', 'claimedUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidStaffInvite(incoming());
+
+      allow update: if isValidId(inviteId) &&
+                       isSignedIn() &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().restaurantToken == existing().restaurantToken &&
+                       incoming().email == existing().email &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidStaffInvite(incoming()) &&
+                       (
+                         (
+                           (existing().ownerUid == request.auth.uid || isRestManager(existing().restaurantToken)) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'restaurantName', 'name', 'role', 'status', 'managerUids', 'claimedUid', 'updatedAt'
+                           ])
+                         ) ||
+                         (
+                           isEmailVerified() &&
+                           existing().email == authEmailLower() &&
+                           existing().status != 'Revoked' &&
+                           incoming().status == 'Active' &&
+                           incoming().claimedUid == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status', 'claimedUid', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isValidId(inviteId) && isSignedIn() && (
+                       existing().ownerUid == request.auth.uid ||
+                       isRestManager(existing().restaurantToken)
+                     );
     }
 
     // Real-time customer orders placed via QR web menu (or in-app preview)
     match /customer_orders/{orderId} {
-      // Owner can read their orders; unauthenticated customers can track ONLY by exact >=20-char high-entropy orderId
-      allow get: if isValidId(orderId) &&
-                    ((isSignedIn() && existing().ownerUid == request.auth.uid) || orderId.size() >= 20);
+      // Owner and workspace members can read their orders; unauthenticated customers can track ONLY by exact >=20-char high-entropy orderId
+      allow get: if isValidId(orderId) && (
+                    orderId.size() >= 20 ||
+                    (isSignedIn() && (
+                      existing().ownerUid == request.auth.uid ||
+                      ('memberUids' in existing() && request.auth.uid in existing().memberUids)
+                    ))
+                  );
 
-      // List queries strictly require ownerUid filter matching signed-in owner
-      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      // List queries strictly require ownerUid or memberUids matching signed-in user (zero get() calls)
+      allow list: if isSignedIn() && (
+                     existing().ownerUid == request.auth.uid ||
+                     ('memberUids' in existing() && request.auth.uid in existing().memberUids)
+                   );
 
       // Customers (without login) or preview/admin can submit a validated order referencing an active restaurant (and active QR if scoped)
       allow create: if isValidId(orderId) &&
@@ -277,7 +951,7 @@ service cloud.firestore {
                          'status', 'paymentMethod', 'source', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'orderNumber', 'restaurantToken', 'ownerUid', 'localRestaurantId',
+                         'orderNumber', 'restaurantToken', 'ownerUid', 'memberUids', 'localRestaurantId',
                          'qrId', 'tableNumber', 'tableName', 'orderType', 'customerName',
                          'customerPhone', 'specialInstructions', 'itemsSummary', 'itemsLines',
                          'subtotal', 'discount', 'tax', 'grandTotal', 'status', 'paymentMethod',
@@ -291,6 +965,13 @@ service cloud.firestore {
                        get(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)).data.ownerUid == incoming().ownerUid &&
                        get(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)).data.active == true &&
                        (
+                         !('memberUids' in incoming()) ||
+                         (
+                           'memberUids' in get(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)).data &&
+                           get(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)).data.memberUids.hasAll(incoming().memberUids)
+                         )
+                       ) &&
+                       (
                          incoming().qrId == 'DIRECT_MENU' ||
                          (
                            exists(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)/qr_codes/$(incoming().qrId)) &&
@@ -298,20 +979,31 @@ service cloud.firestore {
                          )
                        );
 
-      // Only the restaurant owner can accept, reject, or advance order status (with terminal state lock)
+      // Owner and authorized workspace staff can accept, reject, or advance order status (with terminal state lock)
       allow update: if isSignedIn() &&
                        isValidId(orderId) &&
-                       existing().ownerUid == request.auth.uid &&
                        incoming().ownerUid == existing().ownerUid &&
                        incoming().restaurantToken == existing().restaurantToken &&
                        incoming().orderNumber == existing().orderNumber &&
                        incoming().createdAt == existing().createdAt &&
-                       !(existing().status in ['Completed', 'Rejected', 'Cancelled']) &&
                        isValidTimestamp(incoming().updatedAt) &&
                        isValidCustomerOrder(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'status', 'rejectionReason', 'prepMinutes', 'updatedAt'
-                       ]);
+                       (
+                         (
+                           (existing().ownerUid == request.auth.uid || hasRestRole(existing().restaurantToken, ['Owner', 'Manager', 'Cashier', 'Chef', 'Waiter'])) &&
+                           !(existing().status in ['Completed', 'Rejected', 'Cancelled']) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status', 'rejectionReason', 'prepMinutes', 'updatedAt'
+                           ])
+                         ) ||
+                         (
+                           (existing().ownerUid == request.auth.uid || isRestManager(existing().restaurantToken)) &&
+                           incoming().status == existing().status &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'memberUids', 'updatedAt'
+                           ])
+                         )
+                       );
 
       allow delete: if isSignedIn() &&
                        isValidId(orderId) &&

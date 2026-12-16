@@ -6,13 +6,19 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
 import com.example.R
+import com.example.data.CustomerEntity
+import com.example.data.InventoryItemEntity
 import com.example.data.MenuItemEntity
+import com.example.data.OrderEntity
 import com.example.data.QrCodeEntity
 import com.example.data.RestaurantTenantEntity
+import com.example.data.StaffEntity
 import com.example.data.TableEntity
+import com.example.data.TransactionEntity
 import com.example.qr.QrUrlValidator
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -22,6 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
@@ -95,7 +102,7 @@ class ElvoraCloudSyncRepository(context: Context) {
       val mutableRestFields = mutableMapOf<String, Any>(
         "localRestaurantId" to restaurant.id,
         "restaurantName" to restaurant.restaurantName.trim().ifBlank { "ELVORA Cafe" }.take(120),
-        "restaurantType" to restaurant.restaurantType.trim().take(50),
+        "restaurantType" to restaurant.restaurantType.trim().ifBlank { "Cafe" }.take(50),
         "city" to restaurant.city.trim().take(80),
         "address" to restaurant.address.trim().take(200),
         "phone" to restaurant.phone.trim().take(30),
@@ -105,22 +112,49 @@ class ElvoraCloudSyncRepository(context: Context) {
         "googleMapsUrl" to restaurant.googleMapsUrl.trim().take(500),
         "publicBaseUrl" to validatedBaseUrl.take(250),
         "tableOptions" to tableOptions,
-        "active" to true,
         "updatedAt" to FieldValue.serverTimestamp()
       )
 
+      val effectiveOwnerUid: String
       if (existingRest.exists()) {
-        val existingOwner = existingRest.getString("ownerUid")
-        if (existingOwner != null && existingOwner != ownerUid) {
+        val existingOwner = existingRest.getString("ownerUid") ?: ownerUid
+        val existingRoles = (existingRest.get("memberRoles") as? Map<*, *>)?.entries
+          ?.mapNotNull { (k, v) ->
+            val ks = k as? String
+            val vs = v as? String
+            if (ks != null && vs != null) ks to vs else null
+          }?.toMap()?.toMutableMap() ?: mutableMapOf()
+        val isManager = existingRoles[ownerUid] == "Manager"
+        if (existingOwner != ownerUid && !isManager) {
           return Result.failure(
             IllegalStateException("Restaurant token '$cleanToken' belongs to another Google account.")
           )
         }
+        effectiveOwnerUid = existingOwner
+        val existingUids = (existingRest.get("memberUids") as? List<*>)?.mapNotNull { it as? String }?.toMutableSet()
+          ?: mutableSetOf()
+        existingUids.add(effectiveOwnerUid)
+        existingUids.add(ownerUid)
+        if (!existingRoles.containsKey(effectiveOwnerUid)) {
+          existingRoles[effectiveOwnerUid] = "Owner"
+        }
+        mutableRestFields["memberUids"] = existingUids.toList().take(50)
+        mutableRestFields["memberRoles"] = existingRoles
+        if (existingOwner == ownerUid) {
+          mutableRestFields["active"] = true
+        } else {
+          // Manager updates cannot mutate active or localRestaurantId under security rules
+          mutableRestFields.remove("localRestaurantId")
+        }
         restRef.update(mutableRestFields).await()
       } else {
+        effectiveOwnerUid = ownerUid
         val createFields = mutableMapOf<String, Any>(
           "restaurantToken" to cleanToken,
-          "ownerUid" to ownerUid,
+          "ownerUid" to effectiveOwnerUid,
+          "memberUids" to listOf(effectiveOwnerUid),
+          "memberRoles" to mapOf(effectiveOwnerUid to "Owner"),
+          "active" to true,
           "createdAt" to FieldValue.serverTimestamp()
         ).apply { putAll(mutableRestFields) }
         restRef.set(createFields).await()
@@ -172,7 +206,7 @@ class ElvoraCloudSyncRepository(context: Context) {
           docRef.update(mutableItemFields).await()
         } else {
           val createItem = mutableMapOf<String, Any>(
-            "ownerUid" to ownerUid,
+            "ownerUid" to effectiveOwnerUid,
             "restaurantToken" to cleanToken,
             "createdAt" to FieldValue.serverTimestamp()
           ).apply { putAll(mutableItemFields) }
@@ -184,7 +218,7 @@ class ElvoraCloudSyncRepository(context: Context) {
       // Sync QR codes cleanly
       val cloudQrRef = restRef.collection("qr_codes")
       val existingCloudQrs = cloudQrRef
-        .whereEqualTo("ownerUid", ownerUid)
+        .whereEqualTo("ownerUid", effectiveOwnerUid)
         .get()
         .await()
       val activeQrTokens = qrCodes.map { it.qrToken }.toSet()
@@ -223,7 +257,7 @@ class ElvoraCloudSyncRepository(context: Context) {
         } else {
           val createQr = mutableMapOf<String, Any>(
             "qrToken" to qr.qrToken,
-            "ownerUid" to ownerUid,
+            "ownerUid" to effectiveOwnerUid,
             "restaurantToken" to cleanToken,
             "createdAt" to FieldValue.serverTimestamp()
           ).apply { putAll(mutableQrFields) }
@@ -296,18 +330,25 @@ class ElvoraCloudSyncRepository(context: Context) {
   }
 
   fun observeCustomerOrdersForOwner(ownerUid: String): Flow<Result<List<CloudCustomerOrder>>> {
+    return observeCustomerOrdersForUser(ownerUid)
+  }
+
+  fun observeCustomerOrdersForUser(uid: String): Flow<Result<List<CloudCustomerOrder>>> {
     val firestore = firestoreOrNull()
       ?: return flowOf(Result.failure(IllegalStateException("Firebase Firestore is not initialized on this device.")))
-    val query = firestore.collection("customer_orders")
-      .whereEqualTo("ownerUid", ownerUid)
-
-    return query.snapshots(MetadataChanges.INCLUDE)
-      .map { snapshot ->
-        val list = snapshot.documents
-          .mapNotNull { CloudCustomerOrder.fromSnapshot(it) }
-          .sortedByDescending { it.createdAt?.seconds ?: 0L }
-        Result.success(list)
+    val ownerFlow = firestore.collection("customer_orders")
+      .whereEqualTo("ownerUid", uid)
+      .snapshots(MetadataChanges.INCLUDE)
+      .map { snap -> snap.documents.mapNotNull { CloudCustomerOrder.fromSnapshot(it) } }
+      .catch { error ->
+        if (error is CancellationException) throw error
+        emit(emptyList())
       }
+
+    val memberFlow = firestore.collection("customer_orders")
+      .whereArrayContains("memberUids", uid)
+      .snapshots(MetadataChanges.INCLUDE)
+      .map { snap -> snap.documents.mapNotNull { CloudCustomerOrder.fromSnapshot(it) } }
       .catch { error ->
         if (error is CancellationException) throw error
         val fsErr = generateSequence(error) { it.cause }
@@ -315,8 +356,23 @@ class ElvoraCloudSyncRepository(context: Context) {
           .firstOrNull()
         val ex = fsErr ?: (error as? Exception ?: Exception(error.message ?: "Stream error"))
         FirestoreErrorHandler.handleFirestoreError(ex, OperationType.LIST, "customer_orders")
-        emit(Result.failure(ex))
+        throw ex
       }
+
+    return combine(ownerFlow, memberFlow) { a, b ->
+      val merged = (a + b)
+        .associateBy { it.id }
+        .values
+        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+      Result.success(merged)
+    }.catch { error ->
+      if (error is CancellationException) throw error
+      val fsErr = generateSequence(error) { it.cause }
+        .filterIsInstance<FirebaseFirestoreException>()
+        .firstOrNull()
+      val ex = fsErr ?: (error as? Exception ?: Exception(error.message ?: "Stream error"))
+      emit(Result.failure(ex))
+    }
   }
 
   suspend fun updateCustomerOrderStatus(
@@ -469,5 +525,1003 @@ class ElvoraCloudSyncRepository(context: Context) {
     } catch (_: Exception) {
       ""
     }
+  }
+
+  // =========================================================================
+  // MULTI-DEVICE WORKSPACE ACCESS, RBAC & REAL-TIME SYNC
+  // =========================================================================
+
+  private data class WorkspaceAcl(
+    val restaurantToken: String,
+    val ownerUid: String,
+    val memberUids: List<String>,
+    val memberRoles: Map<String, String>,
+    val privilegedUids: List<String>,
+    val financeUids: List<String>,
+    val managerUids: List<String>,
+    val memberEmails: List<String>,
+    val privilegedEmails: List<String>,
+    val financeEmails: List<String>,
+    val callerRole: String
+  )
+
+  private suspend fun resolveWorkspaceAcl(
+    firestore: FirebaseFirestore,
+    restaurantToken: String,
+    callerUid: String
+  ): WorkspaceAcl? {
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    val restRef = firestore.collection("restaurants").document(cleanToken)
+    val restSnap = restRef.get().await()
+    if (!restSnap.exists()) return null
+
+    val ownerUid = restSnap.getString("ownerUid") ?: callerUid
+    val rawRoles = (restSnap.get("memberRoles") as? Map<*, *>)?.entries
+      ?.mapNotNull { (k, v) ->
+        val ks = k as? String
+        val vs = v as? String
+        if (ks != null && vs != null) ks to vs else null
+      }?.toMap()?.toMutableMap() ?: mutableMapOf()
+    if (!rawRoles.containsKey(ownerUid)) rawRoles[ownerUid] = "Owner"
+
+    val rawUids = ((restSnap.get("memberUids") as? List<*>)?.mapNotNull { it as? String } ?: emptyList())
+      .toMutableSet()
+    rawUids.add(ownerUid)
+
+    val callerRole = when {
+      ownerUid == callerUid -> "Owner"
+      else -> rawRoles[callerUid] ?: ""
+    }
+    if (callerRole.isBlank()) return null
+
+    val managerUids = rawRoles.filterValues { it == "Owner" || it == "Manager" }.keys.toMutableSet().apply {
+      add(ownerUid)
+    }.toList().take(50)
+
+    val financeUids = rawRoles.filterValues { it == "Owner" || it == "Manager" || it == "Cashier" }.keys.toMutableSet().apply {
+      add(ownerUid)
+    }.toList().take(50)
+
+    val authEmails = mutableListOf<CloudAuthorizedMember>()
+    if (callerRole == "Owner" || callerRole == "Manager") {
+      runCatching {
+        val emailSnaps = restRef.collection("authorized_emails")
+          .whereEqualTo("ownerUid", ownerUid)
+          .get()
+          .await()
+        emailSnaps.documents.mapNotNull { CloudAuthorizedMember.fromSnapshot(it) }
+          .filter { it.status == "Active" }
+          .let { authEmails.addAll(it) }
+      }
+    }
+
+    val memberEmails = authEmails.map { it.email.trim().lowercase() }.filter { it.isNotBlank() }.distinct().take(50)
+    val privilegedEmails = authEmails.filter { it.role == "Manager" }.map { it.email.trim().lowercase() }.distinct().take(50)
+    val financeEmails = authEmails.filter { it.role == "Manager" || it.role == "Cashier" }.map { it.email.trim().lowercase() }.distinct().take(50)
+
+    return WorkspaceAcl(
+      restaurantToken = cleanToken,
+      ownerUid = ownerUid,
+      memberUids = rawUids.toList().take(50),
+      memberRoles = rawRoles,
+      privilegedUids = managerUids,
+      financeUids = financeUids,
+      managerUids = managerUids,
+      memberEmails = memberEmails,
+      privilegedEmails = privilegedEmails,
+      financeEmails = financeEmails,
+      callerRole = callerRole
+    )
+  }
+
+  private fun sanitizeInviteId(restaurantToken: String, emailLower: String): String {
+    val cleanRest = QrUrlValidator.sanitizeToken(restaurantToken)
+    val cleanMail = emailLower.replace(Regex("[^a-z0-9]"), "_").take(54)
+    return "inv_${cleanRest}_$cleanMail".take(128)
+  }
+
+  suspend fun discoverAccessibleWorkspaces(uid: String): Result<List<CloudRestaurantWorkspace>> {
+    val firestore = firestoreOrNull()
+      ?: return Result.failure(IllegalStateException("Firebase Firestore is not initialized."))
+    return try {
+      val ownerQuery = firestore.collection("restaurants")
+        .whereEqualTo("ownerUid", uid)
+        .get()
+        .await()
+      val memberQuery = firestore.collection("restaurants")
+        .whereArrayContains("memberUids", uid)
+        .get()
+        .await()
+      val merged = (ownerQuery.documents + memberQuery.documents)
+        .mapNotNull { CloudRestaurantWorkspace.fromSnapshot(it) }
+        .associateBy { it.restaurantToken }
+        .values
+        .sortedBy { it.restaurantName }
+      Result.success(merged)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, "restaurants")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun claimInvitesForSignedInUser(
+    uid: String,
+    email: String?,
+    emailVerified: Boolean
+  ): Result<List<CloudWorkspaceInvite>> {
+    if (!emailVerified || email.isNullOrBlank()) return Result.success(emptyList())
+    val firestore = firestoreOrNull() ?: return Result.success(emptyList())
+    val cleanEmail = email.trim().lowercase()
+    return try {
+      val snap = firestore.collection("staff_invites")
+        .whereEqualTo("email", cleanEmail)
+        .get()
+        .await()
+      val claimed = mutableListOf<CloudWorkspaceInvite>()
+      for (doc in snap.documents) {
+        val invite = CloudWorkspaceInvite.fromSnapshot(doc) ?: continue
+        if (invite.status == "Revoked") continue
+
+        val restRef = firestore.collection("restaurants").document(invite.restaurantToken)
+        val restSnap = runCatching { restRef.get().await() }.getOrNull() ?: continue
+        if (!restSnap.exists()) continue
+
+        val existingUids = ((restSnap.get("memberUids") as? List<*>)?.mapNotNull { it as? String } ?: emptyList())
+          .toMutableSet()
+        val existingRoles = (restSnap.get("memberRoles") as? Map<*, *>)?.entries
+          ?.mapNotNull { (k, v) ->
+            val ks = k as? String
+            val vs = v as? String
+            if (ks != null && vs != null) ks to vs else null
+          }?.toMap()?.toMutableMap() ?: mutableMapOf()
+
+        if (uid !in existingUids || existingRoles[uid] != invite.role) {
+          existingUids.add(uid)
+          existingRoles[uid] = invite.role
+          runCatching {
+            restRef.update(
+              mapOf(
+                "memberUids" to existingUids.toList().take(50),
+                "memberRoles" to existingRoles,
+                "updatedAt" to FieldValue.serverTimestamp()
+              )
+            ).await()
+          }
+        }
+
+        val authRef = restRef.collection("authorized_emails").document(cleanEmail)
+        runCatching {
+          authRef.update(
+            mapOf(
+              "claimedUid" to uid,
+              "updatedAt" to FieldValue.serverTimestamp()
+            )
+          ).await()
+        }
+
+        if (invite.status != "Active" || invite.claimedUid != uid) {
+          runCatching {
+            doc.reference.update(
+              mapOf(
+                "status" to "Active",
+                "claimedUid" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+              )
+            ).await()
+          }
+        }
+        claimed.add(invite.copy(status = "Active", claimedUid = uid))
+      }
+      Result.success(claimed)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "staff_invites")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun authorizeStaffEmail(
+    restaurantToken: String,
+    restaurantName: String,
+    email: String,
+    name: String,
+    role: String
+  ): Result<Unit> {
+    val callerUid = currentOwnerUid()
+      ?: return Result.failure(IllegalStateException("Connect Google Sign-In first to authorize multi-device users."))
+    val cleanEmail = email.trim().lowercase()
+    if (!Regex("^[a-z0-9._+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$").matches(cleanEmail)) {
+      return Result.failure(IllegalArgumentException("Enter a valid staff email address."))
+    }
+    val cleanRole = role.trim().takeIf { it in listOf("Manager", "Cashier", "Chef", "Waiter") } ?: "Waiter"
+    val cleanName = name.trim().ifBlank { cleanEmail.substringBefore("@") }.take(100)
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    val firestore = requireFirestore()
+
+    return try {
+      val acl = resolveWorkspaceAcl(firestore, cleanToken, callerUid)
+        ?: return Result.failure(IllegalStateException("Sync your workspace catalog once before authorizing team members."))
+      if (acl.callerRole != "Owner" && acl.callerRole != "Manager") {
+        return Result.failure(IllegalStateException("Only the Owner or a Manager can authorize team access."))
+      }
+
+      val restRef = firestore.collection("restaurants").document(cleanToken)
+      val authEmailRef = restRef.collection("authorized_emails").document(cleanEmail)
+      val existingAuth = authEmailRef.get().await()
+      val authFields = mutableMapOf<String, Any>(
+        "name" to cleanName,
+        "role" to cleanRole,
+        "status" to "Active",
+        "managerUids" to acl.managerUids,
+        "updatedAt" to FieldValue.serverTimestamp()
+      )
+      if (existingAuth.exists()) {
+        authEmailRef.update(authFields).await()
+      } else {
+        authFields["ownerUid"] = acl.ownerUid
+        authFields["restaurantToken"] = cleanToken
+        authFields["email"] = cleanEmail
+        authFields["createdAt"] = FieldValue.serverTimestamp()
+        authEmailRef.set(authFields).await()
+      }
+
+      val inviteId = sanitizeInviteId(cleanToken, cleanEmail)
+      val inviteRef = firestore.collection("staff_invites").document(inviteId)
+      val existingInvite = inviteRef.get().await()
+      val inviteFields = mutableMapOf<String, Any>(
+        "restaurantName" to restaurantName.trim().ifBlank { "ELVORA Cafe" }.take(120),
+        "name" to cleanName,
+        "role" to cleanRole,
+        "status" to (if (existingInvite.exists() && existingInvite.getString("claimedUid").orEmpty().isNotBlank()) "Active" else "Pending"),
+        "managerUids" to acl.managerUids,
+        "updatedAt" to FieldValue.serverTimestamp()
+      )
+      if (existingInvite.exists()) {
+        inviteRef.update(inviteFields).await()
+      } else {
+        inviteFields["restaurantToken"] = cleanToken
+        inviteFields["ownerUid"] = acl.ownerUid
+        inviteFields["email"] = cleanEmail
+        inviteFields["createdAt"] = FieldValue.serverTimestamp()
+        inviteRef.set(inviteFields).await()
+      }
+
+      // If member already claimed a UID earlier, update their role on restaurant immediately
+      val claimedUid = existingAuth.getString("claimedUid").orEmpty()
+      if (claimedUid.isNotBlank()) {
+        val nextUids = (acl.memberUids + claimedUid).distinct().take(50)
+        val nextRoles = acl.memberRoles.toMutableMap().apply { put(claimedUid, cleanRole) }
+        restRef.update(
+          mapOf(
+            "memberUids" to nextUids,
+            "memberRoles" to nextRoles,
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).await()
+      }
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "restaurants/$cleanToken/authorized_emails/$cleanEmail")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun revokeStaffEmail(
+    restaurantToken: String,
+    email: String,
+    claimedUid: String
+  ): Result<Unit> {
+    val callerUid = currentOwnerUid()
+      ?: return Result.failure(IllegalStateException("Google Sign-In required."))
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    val cleanEmail = email.trim().lowercase()
+    val firestore = requireFirestore()
+
+    return try {
+      val acl = resolveWorkspaceAcl(firestore, cleanToken, callerUid)
+        ?: return Result.failure(IllegalStateException("Workspace not found in cloud."))
+      if (acl.callerRole != "Owner" && acl.callerRole != "Manager") {
+        return Result.failure(IllegalStateException("Only the Owner or a Manager can revoke team access."))
+      }
+
+      val restRef = firestore.collection("restaurants").document(cleanToken)
+      val authEmailRef = restRef.collection("authorized_emails").document(cleanEmail)
+      if (authEmailRef.get().await().exists()) {
+        authEmailRef.update(
+          mapOf(
+            "status" to "Revoked",
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).await()
+      }
+
+      val inviteId = sanitizeInviteId(cleanToken, cleanEmail)
+      val inviteRef = firestore.collection("staff_invites").document(inviteId)
+      if (inviteRef.get().await().exists()) {
+        inviteRef.update(
+          mapOf(
+            "status" to "Revoked",
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).await()
+      }
+
+      if (claimedUid.isNotBlank() && claimedUid != acl.ownerUid) {
+        val nextUids = acl.memberUids.filter { it != claimedUid }.distinct()
+        val nextRoles = acl.memberRoles.toMutableMap().apply { remove(claimedUid) }
+        restRef.update(
+          mapOf(
+            "memberUids" to nextUids,
+            "memberRoles" to nextRoles,
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).await()
+      }
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "restaurants/$cleanToken/authorized_emails/$cleanEmail")
+      Result.failure(e)
+    }
+  }
+
+  fun observeAuthorizedMembers(restaurantToken: String, uid: String): Flow<List<CloudAuthorizedMember>> {
+    val firestore = firestoreOrNull() ?: return flowOf(emptyList())
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    return firestore.collection("restaurants").document(cleanToken)
+      .collection("authorized_emails")
+      .whereArrayContains("managerUids", uid)
+      .snapshots(MetadataChanges.INCLUDE)
+      .map { snap ->
+        snap.documents.mapNotNull { CloudAuthorizedMember.fromSnapshot(it) }
+          .sortedBy { it.name.lowercase() }
+      }
+      .catch { error ->
+        if (error is CancellationException) throw error
+        emit(emptyList())
+      }
+  }
+
+  fun observeWorkspaceTables(restaurantToken: String, uid: String): Flow<List<CloudTableRecord>> {
+    val firestore = firestoreOrNull() ?: return flowOf(emptyList())
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    return firestore.collection("restaurants").document(cleanToken)
+      .collection("tables")
+      .whereArrayContains("memberUids", uid)
+      .snapshots(MetadataChanges.INCLUDE)
+      .map { snap -> snap.documents.mapNotNull { CloudTableRecord.fromSnapshot(it) } }
+      .catch { error ->
+        if (error is CancellationException) throw error
+        emit(emptyList())
+      }
+  }
+
+  fun observeWorkspacePosOrders(restaurantToken: String, uid: String): Flow<List<CloudPosOrder>> {
+    val firestore = firestoreOrNull() ?: return flowOf(emptyList())
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    return firestore.collection("restaurants").document(cleanToken)
+      .collection("pos_orders")
+      .whereArrayContains("memberUids", uid)
+      .snapshots(MetadataChanges.INCLUDE)
+      .map { snap ->
+        snap.documents.mapNotNull { CloudPosOrder.fromSnapshot(it) }
+          .sortedByDescending { it.timestampMillis }
+      }
+      .catch { error ->
+        if (error is CancellationException) throw error
+        emit(emptyList())
+      }
+  }
+
+  fun observeWorkspaceInventory(restaurantToken: String, uid: String): Flow<List<CloudInventoryRecord>> {
+    val firestore = firestoreOrNull() ?: return flowOf(emptyList())
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    return firestore.collection("restaurants").document(cleanToken)
+      .collection("inventory")
+      .whereArrayContains("memberUids", uid)
+      .snapshots(MetadataChanges.INCLUDE)
+      .map { snap -> snap.documents.mapNotNull { CloudInventoryRecord.fromSnapshot(it) } }
+      .catch { error ->
+        if (error is CancellationException) throw error
+        emit(emptyList())
+      }
+  }
+
+  fun observeWorkspaceStaff(restaurantToken: String, uid: String): Flow<List<CloudStaffRecord>> {
+    val firestore = firestoreOrNull() ?: return flowOf(emptyList())
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    return firestore.collection("restaurants").document(cleanToken)
+      .collection("staff")
+      .whereArrayContains("privilegedUids", uid)
+      .snapshots(MetadataChanges.INCLUDE)
+      .map { snap -> snap.documents.mapNotNull { CloudStaffRecord.fromSnapshot(it) } }
+      .catch { error ->
+        if (error is CancellationException) throw error
+        emit(emptyList())
+      }
+  }
+
+  fun observeWorkspaceCustomers(restaurantToken: String, uid: String): Flow<List<CloudCustomerRecord>> {
+    val firestore = firestoreOrNull() ?: return flowOf(emptyList())
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    return firestore.collection("restaurants").document(cleanToken)
+      .collection("customers")
+      .whereArrayContains("financeUids", uid)
+      .snapshots(MetadataChanges.INCLUDE)
+      .map { snap -> snap.documents.mapNotNull { CloudCustomerRecord.fromSnapshot(it) } }
+      .catch { error ->
+        if (error is CancellationException) throw error
+        emit(emptyList())
+      }
+  }
+
+  fun observeWorkspaceTransactions(restaurantToken: String, uid: String): Flow<List<CloudTransactionRecord>> {
+    val firestore = firestoreOrNull() ?: return flowOf(emptyList())
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    return firestore.collection("restaurants").document(cleanToken)
+      .collection("transactions")
+      .whereArrayContains("financeUids", uid)
+      .snapshots(MetadataChanges.INCLUDE)
+      .map { snap ->
+        snap.documents.mapNotNull { CloudTransactionRecord.fromSnapshot(it) }
+          .sortedByDescending { it.dateMillis }
+      }
+      .catch { error ->
+        if (error is CancellationException) throw error
+        emit(emptyList())
+      }
+  }
+
+  suspend fun syncWorkspaceEntitiesToCloud(
+    restaurantToken: String,
+    tables: List<TableEntity>,
+    orders: List<OrderEntity>,
+    inventory: List<InventoryItemEntity>,
+    staff: List<StaffEntity>,
+    customers: List<CustomerEntity>,
+    transactions: List<TransactionEntity>
+  ): Result<CloudMultiDeviceSyncSummary> {
+    val callerUid = currentOwnerUid()
+      ?: return Result.failure(IllegalStateException("Google Sign-In required to sync workspace data."))
+    val firestore = requireFirestore()
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+
+    return try {
+      val acl = resolveWorkspaceAcl(firestore, cleanToken, callerUid)
+        ?: return Result.failure(IllegalStateException("Workspace '$cleanToken' has not been initialized in Cloud yet."))
+      val restRef = firestore.collection("restaurants").document(cleanToken)
+      val isManager = acl.callerRole == "Owner" || acl.callerRole == "Manager"
+      val isFinance = isManager || acl.callerRole == "Cashier"
+
+      var tCount = 0
+      if (isManager) {
+        for (tbl in tables) {
+          if (upsertTableDocInternal(restRef, acl, tbl)) tCount++
+        }
+      }
+
+      var oCount = 0
+      if (acl.callerRole in listOf("Owner", "Manager", "Cashier", "Waiter")) {
+        for (ord in orders.take(100)) {
+          if (upsertOrderDocInternal(restRef, acl, ord)) oCount++
+        }
+      }
+
+      var iCount = 0
+      if (isManager) {
+        for (inv in inventory) {
+          if (upsertInventoryDocInternal(restRef, acl, inv)) iCount++
+        }
+      }
+
+      var sCount = 0
+      if (isManager) {
+        for (stf in staff) {
+          if (upsertStaffDocInternal(restRef, acl, stf)) sCount++
+        }
+      }
+
+      var cCount = 0
+      var txCount = 0
+      if (isFinance) {
+        for (cust in customers) {
+          if (upsertCustomerDocInternal(restRef, acl, cust)) cCount++
+        }
+        for (tx in transactions.take(150)) {
+          if (upsertTransactionDocInternal(restRef, acl, tx)) txCount++
+        }
+      }
+
+      Result.success(
+        CloudMultiDeviceSyncSummary(
+          restaurantToken = cleanToken,
+          tablesSynced = tCount,
+          ordersSynced = oCount,
+          inventorySynced = iCount,
+          staffSynced = sCount,
+          customersSynced = cCount,
+          transactionsSynced = txCount
+        )
+      )
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "restaurants/$cleanToken")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun upsertTableToCloud(restaurantToken: String, table: TableEntity) {
+    val callerUid = currentOwnerUid() ?: return
+    val firestore = firestoreOrNull() ?: return
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    runCatching {
+      val acl = resolveWorkspaceAcl(firestore, cleanToken, callerUid) ?: return
+      val restRef = firestore.collection("restaurants").document(cleanToken)
+      upsertTableDocInternal(restRef, acl, table)
+    }
+  }
+
+  suspend fun deleteTableFromCloud(restaurantToken: String, localTableId: Long) {
+    if (localTableId <= 0L || currentOwnerUid() == null) return
+    val firestore = firestoreOrNull() ?: return
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    runCatching {
+      firestore.collection("restaurants").document(cleanToken)
+        .collection("tables").document("tbl_$localTableId")
+        .delete().await()
+    }
+  }
+
+  suspend fun upsertPosOrderToCloud(restaurantToken: String, order: OrderEntity) {
+    val callerUid = currentOwnerUid() ?: return
+    val firestore = firestoreOrNull() ?: return
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    runCatching {
+      val acl = resolveWorkspaceAcl(firestore, cleanToken, callerUid) ?: return
+      val restRef = firestore.collection("restaurants").document(cleanToken)
+      upsertOrderDocInternal(restRef, acl, order)
+    }
+  }
+
+  suspend fun deletePosOrderFromCloud(restaurantToken: String, localOrderId: Long) {
+    if (localOrderId <= 0L || currentOwnerUid() == null) return
+    val firestore = firestoreOrNull() ?: return
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    runCatching {
+      firestore.collection("restaurants").document(cleanToken)
+        .collection("pos_orders").document("pos_$localOrderId")
+        .delete().await()
+    }
+  }
+
+  suspend fun upsertInventoryToCloud(restaurantToken: String, item: InventoryItemEntity) {
+    val callerUid = currentOwnerUid() ?: return
+    val firestore = firestoreOrNull() ?: return
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    runCatching {
+      val acl = resolveWorkspaceAcl(firestore, cleanToken, callerUid) ?: return
+      val restRef = firestore.collection("restaurants").document(cleanToken)
+      upsertInventoryDocInternal(restRef, acl, item)
+    }
+  }
+
+  suspend fun deleteInventoryFromCloud(restaurantToken: String, localInventoryId: Long) {
+    if (localInventoryId <= 0L || currentOwnerUid() == null) return
+    val firestore = firestoreOrNull() ?: return
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    runCatching {
+      firestore.collection("restaurants").document(cleanToken)
+        .collection("inventory").document("inv_$localInventoryId")
+        .delete().await()
+    }
+  }
+
+  suspend fun upsertStaffToCloud(restaurantToken: String, staff: StaffEntity) {
+    val callerUid = currentOwnerUid() ?: return
+    val firestore = firestoreOrNull() ?: return
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    runCatching {
+      val acl = resolveWorkspaceAcl(firestore, cleanToken, callerUid) ?: return
+      if (acl.callerRole != "Owner" && acl.callerRole != "Manager") return
+      val restRef = firestore.collection("restaurants").document(cleanToken)
+      upsertStaffDocInternal(restRef, acl, staff)
+    }
+  }
+
+  suspend fun deleteStaffFromCloud(restaurantToken: String, localStaffId: Long) {
+    if (localStaffId <= 0L || currentOwnerUid() == null) return
+    val firestore = firestoreOrNull() ?: return
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    runCatching {
+      firestore.collection("restaurants").document(cleanToken)
+        .collection("staff").document("stf_$localStaffId")
+        .delete().await()
+    }
+  }
+
+  suspend fun upsertCustomerToCloud(restaurantToken: String, customer: CustomerEntity) {
+    val callerUid = currentOwnerUid() ?: return
+    val firestore = firestoreOrNull() ?: return
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    runCatching {
+      val acl = resolveWorkspaceAcl(firestore, cleanToken, callerUid) ?: return
+      if (acl.callerRole !in listOf("Owner", "Manager", "Cashier")) return
+      val restRef = firestore.collection("restaurants").document(cleanToken)
+      upsertCustomerDocInternal(restRef, acl, customer)
+    }
+  }
+
+  suspend fun deleteCustomerFromCloud(restaurantToken: String, localCustomerId: Long) {
+    if (localCustomerId <= 0L || currentOwnerUid() == null) return
+    val firestore = firestoreOrNull() ?: return
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    runCatching {
+      firestore.collection("restaurants").document(cleanToken)
+        .collection("customers").document("cust_$localCustomerId")
+        .delete().await()
+    }
+  }
+
+  suspend fun upsertTransactionToCloud(restaurantToken: String, tx: TransactionEntity) {
+    val callerUid = currentOwnerUid() ?: return
+    val firestore = firestoreOrNull() ?: return
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    runCatching {
+      val acl = resolveWorkspaceAcl(firestore, cleanToken, callerUid) ?: return
+      if (acl.callerRole !in listOf("Owner", "Manager", "Cashier")) return
+      val restRef = firestore.collection("restaurants").document(cleanToken)
+      upsertTransactionDocInternal(restRef, acl, tx)
+    }
+  }
+
+  suspend fun deleteTransactionFromCloud(restaurantToken: String, localTxId: Long) {
+    if (localTxId <= 0L || currentOwnerUid() == null) return
+    val firestore = firestoreOrNull() ?: return
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    runCatching {
+      firestore.collection("restaurants").document(cleanToken)
+        .collection("transactions").document("tx_$localTxId")
+        .delete().await()
+    }
+  }
+
+  private suspend fun upsertTableDocInternal(
+    restRef: com.google.firebase.firestore.DocumentReference,
+    acl: WorkspaceAcl,
+    tbl: TableEntity
+  ): Boolean {
+    if (tbl.id <= 0L) return false
+    val docId = "tbl_${tbl.id}"
+    val docRef = restRef.collection("tables").document(docId)
+    val snap = docRef.get().await()
+    val validStatus = tbl.status.takeIf { it in listOf("Available", "Occupied", "Reserved") } ?: "Available"
+    val cleanNumber = tbl.tableNumber.trim().ifBlank { "T-${tbl.id}" }.take(40)
+    val cleanName = tbl.tableName.trim().ifBlank { "Table $cleanNumber" }.take(80)
+    val cleanArea = tbl.area.trim().ifBlank { "Main Hall" }.take(60)
+
+    if (snap.exists()) {
+      val updateMap = if (acl.callerRole == "Owner" || acl.callerRole == "Manager") {
+        mutableMapOf<String, Any>(
+          "memberUids" to acl.memberUids,
+          "memberEmails" to acl.memberEmails,
+          "localTableId" to tbl.id,
+          "tableNumber" to cleanNumber,
+          "tableName" to cleanName,
+          "capacity" to tbl.capacity.coerceIn(1, 50),
+          "area" to cleanArea,
+          "status" to validStatus,
+          "updatedAt" to FieldValue.serverTimestamp()
+        ).apply {
+          tbl.currentOrderId?.takeIf { it >= 0L }?.let { put("currentOrderId", it) }
+        }
+      } else {
+        mutableMapOf<String, Any>(
+          "status" to validStatus,
+          "updatedAt" to FieldValue.serverTimestamp()
+        ).apply {
+          tbl.currentOrderId?.takeIf { it >= 0L }?.let { put("currentOrderId", it) }
+        }
+      }
+      docRef.update(updateMap).await()
+    } else if (acl.callerRole == "Owner" || acl.callerRole == "Manager") {
+      val createMap = mutableMapOf<String, Any>(
+        "ownerUid" to acl.ownerUid,
+        "restaurantToken" to acl.restaurantToken,
+        "memberUids" to acl.memberUids,
+        "memberEmails" to acl.memberEmails,
+        "localTableId" to tbl.id,
+        "tableNumber" to cleanNumber,
+        "tableName" to cleanName,
+        "capacity" to tbl.capacity.coerceIn(1, 50),
+        "area" to cleanArea,
+        "status" to validStatus,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+      ).apply {
+        tbl.currentOrderId?.takeIf { it >= 0L }?.let { put("currentOrderId", it) }
+      }
+      docRef.set(createMap).await()
+    }
+    return true
+  }
+
+  private suspend fun upsertOrderDocInternal(
+    restRef: com.google.firebase.firestore.DocumentReference,
+    acl: WorkspaceAcl,
+    order: OrderEntity
+  ): Boolean {
+    if (order.id <= 0L) return false
+    val docId = "pos_${order.id}"
+    val docRef = restRef.collection("pos_orders").document(docId)
+    val snap = docRef.get().await()
+    val validType = order.orderType.takeIf { it in listOf("Dine-in", "Takeaway", "Delivery", "Counter") } ?: "Dine-in"
+    val validStatus = order.status.takeIf { it in listOf("Active", "KOT", "Ready", "Completed", "Cancelled") } ?: "Active"
+    val cleanNumber = order.orderNumber.trim().ifBlank { "ORD-${order.id}" }.take(40)
+    val cleanTable = order.tableName.trim().ifBlank { "Counter" }.take(80)
+    val cleanItems = order.itemsSummary.trim().ifBlank { "Order Items" }.take(1500)
+    val cleanPay = order.paymentMethod.trim().ifBlank { "Cash" }.take(40)
+
+    if (snap.exists()) {
+      val updateMap = if (acl.callerRole == "Owner" || acl.callerRole == "Manager") {
+        mutableMapOf<String, Any>(
+          "memberUids" to acl.memberUids,
+          "memberEmails" to acl.memberEmails,
+          "localOrderId" to order.id,
+          "orderType" to validType,
+          "tableName" to cleanTable,
+          "customerName" to order.customerName.trim().take(100),
+          "itemsSummary" to cleanItems,
+          "totalAmount" to order.totalAmount.coerceIn(0.0, 10_000_000.0),
+          "discount" to order.discount.coerceIn(0.0, 5_000_000.0),
+          "tax" to order.tax.coerceIn(0.0, 5_000_000.0),
+          "status" to validStatus,
+          "paymentMethod" to cleanPay,
+          "prepDurationMinutes" to order.prepDurationMinutes.coerceIn(1, 240),
+          "delayed" to order.isDelayed,
+          "sourceDevice" to "ANDROID",
+          "updatedAt" to FieldValue.serverTimestamp()
+        )
+      } else {
+        val currentCloudStatus = snap.getString("status") ?: "Active"
+        if (currentCloudStatus in listOf("Completed", "Cancelled")) return false
+        mutableMapOf<String, Any>(
+          "status" to validStatus,
+          "paymentMethod" to cleanPay,
+          "delayed" to order.isDelayed,
+          "prepDurationMinutes" to order.prepDurationMinutes.coerceIn(1, 240),
+          "sourceDevice" to "ANDROID",
+          "updatedAt" to FieldValue.serverTimestamp()
+        )
+      }
+      docRef.update(updateMap).await()
+    } else if (acl.callerRole in listOf("Owner", "Manager", "Cashier", "Waiter")) {
+      val createMap = mutableMapOf<String, Any>(
+        "ownerUid" to acl.ownerUid,
+        "restaurantToken" to acl.restaurantToken,
+        "memberUids" to acl.memberUids,
+        "memberEmails" to acl.memberEmails,
+        "localOrderId" to order.id,
+        "localRestaurantId" to order.restaurantId.coerceAtLeast(1L),
+        "orderNumber" to cleanNumber,
+        "orderType" to validType,
+        "tableName" to cleanTable,
+        "customerName" to order.customerName.trim().take(100),
+        "itemsSummary" to cleanItems,
+        "totalAmount" to order.totalAmount.coerceIn(0.0, 10_000_000.0),
+        "discount" to order.discount.coerceIn(0.0, 5_000_000.0),
+        "tax" to order.tax.coerceIn(0.0, 5_000_000.0),
+        "status" to validStatus,
+        "paymentMethod" to cleanPay,
+        "timestampMillis" to order.timestamp.coerceAtLeast(0L),
+        "startTimeMillis" to order.startTime.coerceAtLeast(0L),
+        "prepDurationMinutes" to order.prepDurationMinutes.coerceIn(1, 240),
+        "delayed" to order.isDelayed,
+        "sourceDevice" to "ANDROID",
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+      )
+      docRef.set(createMap).await()
+    }
+    return true
+  }
+
+  private suspend fun upsertInventoryDocInternal(
+    restRef: com.google.firebase.firestore.DocumentReference,
+    acl: WorkspaceAcl,
+    inv: InventoryItemEntity
+  ): Boolean {
+    if (inv.id <= 0L) return false
+    val docId = "inv_${inv.id}"
+    val docRef = restRef.collection("inventory").document(docId)
+    val snap = docRef.get().await()
+
+    if (snap.exists()) {
+      val updateMap = if (acl.callerRole == "Owner" || acl.callerRole == "Manager") {
+        mutableMapOf<String, Any>(
+          "memberUids" to acl.memberUids,
+          "memberEmails" to acl.memberEmails,
+          "localInventoryId" to inv.id,
+          "itemName" to inv.itemName.trim().ifBlank { "Item" }.take(120),
+          "category" to inv.category.trim().ifBlank { "General" }.take(60),
+          "currentStock" to inv.currentStock.coerceIn(0, 10_000_000),
+          "minStock" to inv.minStock.coerceIn(0, 10_000_000),
+          "unit" to inv.unit.trim().ifBlank { "Pieces" }.take(30),
+          "unitPrice" to inv.unitPrice.coerceIn(0.0, 10_000_000.0),
+          "supplierName" to inv.supplierName.trim().take(120),
+          "expiryDate" to inv.expiryDate.trim().take(40),
+          "updatedAt" to FieldValue.serverTimestamp()
+        )
+      } else if (acl.callerRole == "Chef") {
+        mutableMapOf<String, Any>(
+          "currentStock" to inv.currentStock.coerceIn(0, 10_000_000),
+          "updatedAt" to FieldValue.serverTimestamp()
+        )
+      } else {
+        return false
+      }
+      docRef.update(updateMap).await()
+    } else if (acl.callerRole == "Owner" || acl.callerRole == "Manager") {
+      val createMap = mutableMapOf<String, Any>(
+        "ownerUid" to acl.ownerUid,
+        "restaurantToken" to acl.restaurantToken,
+        "memberUids" to acl.memberUids,
+        "memberEmails" to acl.memberEmails,
+        "localInventoryId" to inv.id,
+        "itemName" to inv.itemName.trim().ifBlank { "Item" }.take(120),
+        "category" to inv.category.trim().ifBlank { "General" }.take(60),
+        "currentStock" to inv.currentStock.coerceIn(0, 10_000_000),
+        "minStock" to inv.minStock.coerceIn(0, 10_000_000),
+        "unit" to inv.unit.trim().ifBlank { "Pieces" }.take(30),
+        "unitPrice" to inv.unitPrice.coerceIn(0.0, 10_000_000.0),
+        "supplierName" to inv.supplierName.trim().take(120),
+        "expiryDate" to inv.expiryDate.trim().take(40),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+      )
+      docRef.set(createMap).await()
+    }
+    return true
+  }
+
+  private suspend fun upsertStaffDocInternal(
+    restRef: com.google.firebase.firestore.DocumentReference,
+    acl: WorkspaceAcl,
+    staff: StaffEntity
+  ): Boolean {
+    if (staff.id <= 0L) return false
+    if (acl.callerRole != "Owner" && acl.callerRole != "Manager") return false
+    val docId = "stf_${staff.id}"
+    val docRef = restRef.collection("staff").document(docId)
+    val snap = docRef.get().await()
+    val validStatus = staff.status.takeIf { it in listOf("Active", "On Leave", "Inactive") } ?: "Active"
+    val cleanRole = staff.role.trim().ifBlank { "Waiter" }.take(40)
+
+    val mutableFields = mutableMapOf<String, Any>(
+      "privilegedUids" to acl.privilegedUids,
+      "privilegedEmails" to acl.privilegedEmails,
+      "localStaffId" to staff.id,
+      "name" to staff.name.trim().ifBlank { "Staff" }.take(100),
+      "role" to cleanRole,
+      "phone" to staff.phone.trim().take(30),
+      "email" to staff.email.trim().take(120),
+      "status" to validStatus,
+      "salary" to staff.salary.coerceIn(0.0, 100_000_000.0),
+      "attendance" to staff.attendance.trim().ifBlank { "Present" }.take(40),
+      "updatedAt" to FieldValue.serverTimestamp()
+    )
+    if (snap.exists()) {
+      docRef.update(mutableFields).await()
+    } else {
+      mutableFields["ownerUid"] = acl.ownerUid
+      mutableFields["restaurantToken"] = acl.restaurantToken
+      mutableFields["createdAt"] = FieldValue.serverTimestamp()
+      docRef.set(mutableFields).await()
+    }
+    return true
+  }
+
+  private suspend fun upsertCustomerDocInternal(
+    restRef: com.google.firebase.firestore.DocumentReference,
+    acl: WorkspaceAcl,
+    cust: CustomerEntity
+  ): Boolean {
+    if (cust.id <= 0L) return false
+    if (acl.callerRole !in listOf("Owner", "Manager", "Cashier")) return false
+    val docId = "cust_${cust.id}"
+    val docRef = restRef.collection("customers").document(docId)
+    val snap = docRef.get().await()
+
+    if (snap.exists()) {
+      val updateMap = mutableMapOf<String, Any>(
+        "name" to cust.name.trim().ifBlank { "Guest" }.take(100),
+        "phone" to cust.phone.trim().take(30),
+        "email" to cust.email.trim().take(120),
+        "address" to cust.address.trim().take(200),
+        "totalSpending" to cust.totalSpending.coerceIn(0.0, 100_000_000.0),
+        "visitsCount" to cust.visitsCount.coerceIn(0, 1_000_000),
+        "updatedAt" to FieldValue.serverTimestamp()
+      )
+      if (acl.callerRole == "Owner" || acl.callerRole == "Manager") {
+        updateMap["financeUids"] = acl.financeUids
+        updateMap["financeEmails"] = acl.financeEmails
+        updateMap["localCustomerId"] = cust.id
+      }
+      docRef.update(updateMap).await()
+    } else {
+      val createMap = mutableMapOf<String, Any>(
+        "ownerUid" to acl.ownerUid,
+        "restaurantToken" to acl.restaurantToken,
+        "financeUids" to acl.financeUids,
+        "financeEmails" to acl.financeEmails,
+        "localCustomerId" to cust.id,
+        "name" to cust.name.trim().ifBlank { "Guest" }.take(100),
+        "phone" to cust.phone.trim().take(30),
+        "email" to cust.email.trim().take(120),
+        "address" to cust.address.trim().take(200),
+        "totalSpending" to cust.totalSpending.coerceIn(0.0, 100_000_000.0),
+        "visitsCount" to cust.visitsCount.coerceIn(0, 1_000_000),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+      )
+      docRef.set(createMap).await()
+    }
+    return true
+  }
+
+  private suspend fun upsertTransactionDocInternal(
+    restRef: com.google.firebase.firestore.DocumentReference,
+    acl: WorkspaceAcl,
+    tx: TransactionEntity
+  ): Boolean {
+    if (tx.id <= 0L) return false
+    if (acl.callerRole !in listOf("Owner", "Manager", "Cashier")) return false
+    val docId = "tx_${tx.id}"
+    val docRef = restRef.collection("transactions").document(docId)
+    val snap = docRef.get().await()
+    val validType = tx.type.takeIf { it in listOf("Income", "Expense", "Purchase", "Sale") } ?: "Sale"
+    val cleanTitle = tx.title.trim().ifBlank { validType }.take(160)
+    val cleanPay = tx.paymentMethod.trim().ifBlank { "Cash" }.take(40)
+
+    if (snap.exists()) {
+      if (acl.callerRole != "Owner" && acl.callerRole != "Manager") return false
+      docRef.update(
+        mapOf(
+          "financeUids" to acl.financeUids,
+          "financeEmails" to acl.financeEmails,
+          "localTxId" to tx.id,
+          "type" to validType,
+          "title" to cleanTitle,
+          "amount" to tx.amount.coerceIn(0.0, 100_000_000.0),
+          "paymentMethod" to cleanPay,
+          "dateMillis" to tx.date.coerceAtLeast(0L),
+          "updatedAt" to FieldValue.serverTimestamp()
+        )
+      ).await()
+    } else {
+      docRef.set(
+        mapOf(
+          "ownerUid" to acl.ownerUid,
+          "restaurantToken" to acl.restaurantToken,
+          "financeUids" to acl.financeUids,
+          "financeEmails" to acl.financeEmails,
+          "localTxId" to tx.id,
+          "type" to validType,
+          "title" to cleanTitle,
+          "amount" to tx.amount.coerceIn(0.0, 100_000_000.0),
+          "paymentMethod" to cleanPay,
+          "dateMillis" to tx.date.coerceAtLeast(0L),
+          "createdAt" to FieldValue.serverTimestamp(),
+          "updatedAt" to FieldValue.serverTimestamp()
+        )
+      ).await()
+    }
+    return true
   }
 }

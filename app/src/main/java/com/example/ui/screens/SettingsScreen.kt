@@ -269,6 +269,42 @@ fun SettingsScreen(viewModel: ElvoraViewModel) {
         }
       }
 
+      // 2b. Multi-Device Access & Shareable HTTPS Link
+      item {
+        Card(
+          shape = RoundedCornerShape(12.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .clickable { viewModel.navigateTo(ElvoraScreen.MultiDeviceShare) }
+            .testTag("settings_multi_device_share_card")
+        ) {
+          Row(
+            modifier = Modifier.padding(16.dp).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+              modifier = Modifier.weight(1f)
+            ) {
+              Icon(Icons.Default.Devices, contentDescription = "Multi-Device HTTPS Portal", tint = ElvoraGreen, modifier = Modifier.size(24.dp))
+              Column {
+                Text("Multi-Device HTTPS Portal & Share Link", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = ElvoraPrimary)
+                Text(
+                  "Copy or share your public HTTPS link via WhatsApp, Messenger, SMS & manage team emails.",
+                  fontSize = 11.sp,
+                  color = ElvoraGrayText
+                )
+              }
+            }
+            Icon(Icons.Default.ChevronRight, contentDescription = "Open Multi-Device Share", tint = ElvoraGrayText)
+          }
+        }
+      }
+
       // 3. Preferences
       item {
         Card(
@@ -303,15 +339,6 @@ fun SettingsScreen(viewModel: ElvoraViewModel) {
             }
 
             Spacer(modifier = Modifier.height(2.dp))
-
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              Text("Low-Stock & KDS Notifications", fontWeight = FontWeight.Medium)
-              Switch(checked = notificationsEnabled, onCheckedChange = { notificationsEnabled = it })
-            }
 
             Row(
               modifier = Modifier.fillMaxWidth(),

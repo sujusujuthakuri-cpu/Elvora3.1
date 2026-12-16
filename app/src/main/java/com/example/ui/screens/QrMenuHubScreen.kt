@@ -323,6 +323,18 @@ fun QrMenuHubScreen(viewModel: ElvoraViewModel) {
                     Text("Default", fontSize = 12.sp)
                   }
                 }
+                OutlinedButton(
+                  onClick = { viewModel.navigateTo(ElvoraScreen.MultiDeviceShare) },
+                  shape = RoundedCornerShape(8.dp),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("qr_hub_share_portal_button")
+                ) {
+                  Icon(Icons.Default.Share, contentDescription = null, tint = ElvoraGreen, modifier = Modifier.size(16.dp))
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text("Share Multi-Device Staff & Owner Portal Link", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
               }
             }
           }
