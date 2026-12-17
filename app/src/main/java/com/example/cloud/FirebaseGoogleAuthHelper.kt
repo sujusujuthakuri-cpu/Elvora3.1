@@ -7,7 +7,6 @@ import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -35,6 +34,15 @@ object FirebaseGoogleAuthHelper {
     }
   }
 
+  private fun getWebClientId(context: Context): String {
+    return runCatching {
+      val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+      if (resId != 0) context.getString(resId) else "1063857312-gng6uk068srg6qf9n5ijefmistni8ajc.apps.googleusercontent.com"
+    }.getOrElse {
+      "1063857312-gng6uk068srg6qf9n5ijefmistni8ajc.apps.googleusercontent.com"
+    }
+  }
+
   fun currentUser(context: Context? = null): FirebaseUser? {
     ensureFirebaseInitialized(context)
     return runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
@@ -46,7 +54,7 @@ object FirebaseGoogleAuthHelper {
       ?: return Result.failure(IllegalStateException("Google Sign-In requires an active screen context."))
 
     return try {
-      val webClientId = context.getString(R.string.default_web_client_id)
+      val webClientId = getWebClientId(context)
       val option = GetSignInWithGoogleOption.Builder(webClientId).build()
       val request = GetCredentialRequest.Builder()
         .addCredentialOption(option)
@@ -91,7 +99,7 @@ object FirebaseGoogleAuthHelper {
       ?: return Result.failure(IllegalStateException("No activity context available."))
 
     return try {
-      val webClientId = context.getString(R.string.default_web_client_id)
+      val webClientId = getWebClientId(context)
       val option = GetGoogleIdOption.Builder()
         .setServerClientId(webClientId)
         .setFilterByAuthorizedAccounts(true)
