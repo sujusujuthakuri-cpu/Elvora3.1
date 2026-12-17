@@ -151,6 +151,15 @@ fun MenuManagementScreen(viewModel: ElvoraViewModel) {
           }
         },
         actions = {
+          OutlinedButton(
+            onClick = { viewModel.navigateTo(ElvoraScreen.QrMenuHub) },
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.padding(end = 4.dp).testTag("menu_qr_hub_button")
+          ) {
+            Icon(Icons.Default.QrCode, contentDescription = null, modifier = Modifier.size(16.dp), tint = ElvoraPrimary)
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("QR Menu", fontSize = 12.sp, color = ElvoraPrimary, fontWeight = FontWeight.Bold)
+          }
           IconButton(
             onClick = { showPhotoGalleryMode = !showPhotoGalleryMode },
             modifier = Modifier.testTag("toggle_menu_photos_view")
@@ -219,35 +228,6 @@ fun MenuManagementScreen(viewModel: ElvoraViewModel) {
           )
         }
       }
-      Spacer(modifier = Modifier.height(8.dp))
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-      ) {
-        FilledTonalButton(
-          onClick = { viewModel.navigateTo(ElvoraScreen.CustomerMenuPreview) },
-          modifier = Modifier.weight(1f).testTag("menu_preview_customer_button"),
-          shape = RoundedCornerShape(10.dp),
-          colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = ElvoraPrimary.copy(alpha = 0.12f),
-            contentColor = ElvoraPrimary
-          )
-        ) {
-          Icon(Icons.Default.PhoneAndroid, contentDescription = "Preview Customer Menu", modifier = Modifier.size(16.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text("Preview Menu", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        }
-        Button(
-          onClick = { viewModel.navigateTo(ElvoraScreen.QrMenuHub) },
-          modifier = Modifier.weight(1f).testTag("menu_open_qr_hub_button"),
-          shape = RoundedCornerShape(10.dp),
-          colors = ButtonDefaults.buttonColors(containerColor = ElvoraCharcoal, contentColor = Color.White)
-        ) {
-          Icon(Icons.Default.QrCode2, contentDescription = "Open QR Menu Hub", modifier = Modifier.size(16.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text("QR Hub & Sync", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        }
-      }
       Spacer(modifier = Modifier.height(10.dp))
 
       LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -262,8 +242,64 @@ fun MenuManagementScreen(viewModel: ElvoraViewModel) {
       Spacer(modifier = Modifier.height(12.dp))
 
       if (filteredItems.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-          Text("No dishes found. Tap Add Dish to create one.", color = ElvoraGrayText)
+        Card(
+          shape = RoundedCornerShape(16.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+          modifier = Modifier.fillMaxWidth().padding(top = 16.dp).testTag("empty_menu_card")
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            Icon(
+              Icons.Default.RestaurantMenu,
+              contentDescription = null,
+              tint = ElvoraPrimary,
+              modifier = Modifier.size(54.dp)
+            )
+            Text(
+              if (searchQuery.isNotBlank() || selectedCategory != "All") "No matching dishes found" else "Menu is currently empty",
+              fontWeight = FontWeight.Bold,
+              fontSize = 18.sp
+            )
+            Text(
+              if (searchQuery.isNotBlank() || selectedCategory != "All") "Try searching with a different keyword or select 'All' categories."
+              else "Populate your food list instantly with 20+ delicious dishes (Momos, Biryani, Pizzas, Burgers, Coffee, Combos & Desserts with full photo assets) or add custom dishes.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = ElvoraGrayText,
+              textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              Button(
+                onClick = { viewModel.loadMissingDemoData() },
+                colors = ButtonDefaults.buttonColors(containerColor = ElvoraPrimary),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.testTag("load_demo_dishes_button")
+              ) {
+                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Load 20+ Dishes")
+              }
+              OutlinedButton(
+                onClick = { openAddDialog() },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.testTag("add_dish_empty_button")
+              ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Add Dish")
+              }
+            }
+            TextButton(
+              onClick = { viewModel.navigateTo(ElvoraScreen.QrMenuHub) },
+              modifier = Modifier.testTag("go_to_qr_menu_button")
+            ) {
+              Icon(Icons.Default.QrCode, contentDescription = null, modifier = Modifier.size(16.dp), tint = ElvoraPrimary)
+              Spacer(Modifier.width(6.dp))
+              Text("Go to Digital QR Menu & Table QRs", color = ElvoraPrimary, fontWeight = FontWeight.SemiBold)
+            }
+          }
         }
       } else if (showPhotoGalleryMode) {
         // Show All Food Photos Grid
@@ -651,7 +687,7 @@ fun MenuManagementScreen(viewModel: ElvoraViewModel) {
             }
 
             HorizontalDivider()
-            Text("QR Self-Ordering Customizations", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ElvoraPrimary)
+            Text("Dish Customizations & Add-ons", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ElvoraPrimary)
             OutlinedTextField(
               value = sizesConfig,
               onValueChange = { sizesConfig = it },

@@ -16,6 +16,7 @@ import com.example.data.StaffEntity
 import com.example.data.TableEntity
 import com.example.data.TransactionEntity
 import com.example.qr.QrUrlValidator
+import java.security.MessageDigest
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -35,20 +36,17 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.security.SecureRandom
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 data class CloudCatalogSyncSummary(
   val restaurantToken: String,
-  val syncedMenuItems: Int,
-  val syncedQrCodes: Int
+  val syncedMenuItems: Int
 )
 
 class ElvoraCloudSyncRepository(context: Context) {
   private val appContext: Context = context.applicationContext ?: context
   private val databaseId: String = appContext.getString(R.string.firestore_database_id)
-  private val random = SecureRandom()
 
   private fun ensureFirebaseApp() {
     if (FirebaseApp.getApps(appContext).isEmpty()) {
@@ -69,18 +67,17 @@ class ElvoraCloudSyncRepository(context: Context) {
     return runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull()
   }
 
-  suspend fun syncRestaurantCatalogAndQrs(
+  suspend fun syncRestaurantCatalog(
     restaurant: RestaurantTenantEntity,
     restaurantToken: String,
     currencySymbol: String,
     taxRatePercent: Double,
     publicBaseUrl: String,
     tables: List<TableEntity>,
-    menuItems: List<MenuItemEntity>,
-    qrCodes: List<QrCodeEntity>
+    menuItems: List<MenuItemEntity>
   ): Result<CloudCatalogSyncSummary> {
     val ownerUid = currentOwnerUid()
-      ?: return Result.failure(IllegalStateException("Connect Google Sign-In first to sync your digital menu and QR codes to the cloud."))
+      ?: return Result.failure(IllegalStateException("Connect Google Sign-In first to sync your cafe workspace to the cloud."))
 
     val validatedBaseUrl = QrUrlValidator.validatePublicMenuBaseUrl(publicBaseUrl)
       .getOrElse { return Result.failure(it) }
@@ -112,6 +109,9 @@ class ElvoraCloudSyncRepository(context: Context) {
         "googleMapsUrl" to restaurant.googleMapsUrl.trim().take(500),
         "publicBaseUrl" to validatedBaseUrl.take(250),
         "tableOptions" to tableOptions,
+        "menuPublished" to restaurant.menuPublished,
+        "tagline" to restaurant.tagline.trim().take(160),
+        "logoUrl" to buildWebSafeImageUrl(restaurant.logoUrl),
         "updatedAt" to FieldValue.serverTimestamp()
       )
 
@@ -215,261 +215,16 @@ class ElvoraCloudSyncRepository(context: Context) {
         syncedItems++
       }
 
-      // Sync QR codes cleanly
-      val cloudQrRef = restRef.collection("qr_codes")
-      val existingCloudQrs = cloudQrRef
-        .whereEqualTo("ownerUid", effectiveOwnerUid)
-        .get()
-        .await()
-      val activeQrTokens = qrCodes.map { it.qrToken }.toSet()
-
-      existingCloudQrs.documents.forEach { snap ->
-        if (snap.id !in activeQrTokens) {
-          runCatching { snap.reference.delete().await() }
-        }
-      }
-
-      var syncedQrs = 0
-      qrCodes.forEach { qr ->
-        val safeUrl = QrUrlValidator.buildQrMenuUrl(
-          baseUrl = validatedBaseUrl,
-          restaurantToken = cleanToken,
-          qrToken = qr.qrToken,
-          tableNumber = qr.tableNumber.takeIf { it.isNotBlank() }
-        ).getOrElse { qr.targetUrl }
-
-        val docRef = cloudQrRef.document(qr.qrToken)
-        val existingQr = existingCloudQrs.documents.firstOrNull { it.id == qr.qrToken }
-
-        val mutableQrFields = mutableMapOf<String, Any>(
-          "qrType" to (if (qr.qrType == "TABLE") "TABLE" else "RESTAURANT_MENU"),
-          "localTableId" to qr.tableId.coerceAtLeast(0L),
-          "tableNumber" to qr.tableNumber.trim().take(40),
-          "tableName" to qr.tableName.trim().ifBlank { "Restaurant Menu" }.take(80),
-          "area" to qr.area.trim().take(60),
-          "targetUrl" to safeUrl.take(500),
-          "active" to qr.isActive,
-          "updatedAt" to FieldValue.serverTimestamp()
-        )
-
-        if (existingQr != null && existingQr.exists()) {
-          docRef.update(mutableQrFields).await()
-        } else {
-          val createQr = mutableMapOf<String, Any>(
-            "qrToken" to qr.qrToken,
-            "ownerUid" to effectiveOwnerUid,
-            "restaurantToken" to cleanToken,
-            "createdAt" to FieldValue.serverTimestamp()
-          ).apply { putAll(mutableQrFields) }
-          docRef.set(createQr).await()
-        }
-        syncedQrs++
-      }
-
       Result.success(
         CloudCatalogSyncSummary(
           restaurantToken = cleanToken,
-          syncedMenuItems = syncedItems,
-          syncedQrCodes = syncedQrs
+          syncedMenuItems = syncedItems
         )
       )
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
       FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, restPath)
-      Result.failure(e)
-    }
-  }
-
-  suspend fun upsertQrCodeToCloud(
-    restaurantToken: String,
-    qr: QrCodeEntity
-  ): Result<Unit> {
-    val ownerUid = currentOwnerUid()
-      ?: return Result.failure(IllegalStateException("Google Sign-In required to sync QR state."))
-    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
-    val path = "restaurants/$cleanToken/qr_codes/${qr.qrToken}"
-
-    return try {
-      val firestore = requireFirestore()
-      val restSnap = firestore.collection("restaurants").document(cleanToken).get().await()
-      if (!restSnap.exists()) {
-        return Result.failure(IllegalStateException("Please sync your menu catalog once before pushing single QR changes."))
-      }
-      val docRef = firestore.collection("restaurants").document(cleanToken)
-        .collection("qr_codes").document(qr.qrToken)
-      val snap = docRef.get().await()
-      val mutableFields = mutableMapOf<String, Any>(
-        "qrType" to (if (qr.qrType == "TABLE") "TABLE" else "RESTAURANT_MENU"),
-        "localTableId" to qr.tableId.coerceAtLeast(0L),
-        "tableNumber" to qr.tableNumber.trim().take(40),
-        "tableName" to qr.tableName.trim().ifBlank { "Restaurant Menu" }.take(80),
-        "area" to qr.area.trim().take(60),
-        "targetUrl" to qr.targetUrl.take(500),
-        "active" to qr.isActive,
-        "updatedAt" to FieldValue.serverTimestamp()
-      )
-      if (snap.exists()) {
-        docRef.update(mutableFields).await()
-      } else {
-        val createFields = mutableMapOf<String, Any>(
-          "qrToken" to qr.qrToken,
-          "ownerUid" to ownerUid,
-          "restaurantToken" to cleanToken,
-          "createdAt" to FieldValue.serverTimestamp()
-        ).apply { putAll(mutableFields) }
-        docRef.set(createFields).await()
-      }
-      Result.success(Unit)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, path)
-      Result.failure(e)
-    }
-  }
-
-  fun observeCustomerOrdersForOwner(ownerUid: String): Flow<Result<List<CloudCustomerOrder>>> {
-    return observeCustomerOrdersForUser(ownerUid)
-  }
-
-  fun observeCustomerOrdersForUser(uid: String): Flow<Result<List<CloudCustomerOrder>>> {
-    val firestore = firestoreOrNull()
-      ?: return flowOf(Result.failure(IllegalStateException("Firebase Firestore is not initialized on this device.")))
-    val ownerFlow = firestore.collection("customer_orders")
-      .whereEqualTo("ownerUid", uid)
-      .snapshots(MetadataChanges.INCLUDE)
-      .map { snap -> snap.documents.mapNotNull { CloudCustomerOrder.fromSnapshot(it) } }
-      .catch { error ->
-        if (error is CancellationException) throw error
-        emit(emptyList())
-      }
-
-    val memberFlow = firestore.collection("customer_orders")
-      .whereArrayContains("memberUids", uid)
-      .snapshots(MetadataChanges.INCLUDE)
-      .map { snap -> snap.documents.mapNotNull { CloudCustomerOrder.fromSnapshot(it) } }
-      .catch { error ->
-        if (error is CancellationException) throw error
-        val fsErr = generateSequence(error) { it.cause }
-          .filterIsInstance<FirebaseFirestoreException>()
-          .firstOrNull()
-        val ex = fsErr ?: (error as? Exception ?: Exception(error.message ?: "Stream error"))
-        FirestoreErrorHandler.handleFirestoreError(ex, OperationType.LIST, "customer_orders")
-        throw ex
-      }
-
-    return combine(ownerFlow, memberFlow) { a, b ->
-      val merged = (a + b)
-        .associateBy { it.id }
-        .values
-        .sortedByDescending { it.createdAt?.seconds ?: 0L }
-      Result.success(merged)
-    }.catch { error ->
-      if (error is CancellationException) throw error
-      val fsErr = generateSequence(error) { it.cause }
-        .filterIsInstance<FirebaseFirestoreException>()
-        .firstOrNull()
-      val ex = fsErr ?: (error as? Exception ?: Exception(error.message ?: "Stream error"))
-      emit(Result.failure(ex))
-    }
-  }
-
-  suspend fun updateCustomerOrderStatus(
-    cloudOrderId: String,
-    newStatus: String,
-    prepMinutes: Int? = null,
-    rejectionReason: String? = null
-  ): Result<Unit> {
-    if (currentOwnerUid() == null) {
-      return Result.failure(IllegalStateException("Google Sign-In required to update cloud order status."))
-    }
-    val path = "customer_orders/$cloudOrderId"
-    return try {
-      val updates = mutableMapOf<String, Any>(
-        "status" to newStatus,
-        "updatedAt" to FieldValue.serverTimestamp()
-      )
-      if (prepMinutes != null && prepMinutes in 1..240) {
-        updates["prepMinutes"] = prepMinutes
-      }
-      if (!rejectionReason.isNullOrBlank()) {
-        updates["rejectionReason"] = rejectionReason.trim().take(200)
-      }
-      requireFirestore().collection("customer_orders").document(cloudOrderId)
-        .update(updates)
-        .await()
-      Result.success(Unit)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, path)
-      Result.failure(e)
-    }
-  }
-
-  suspend fun submitCustomerOrderToCloud(
-    restaurantToken: String,
-    ownerUid: String,
-    localRestaurantId: Long,
-    qrId: String,
-    orderNumber: String,
-    tableNumber: String,
-    tableName: String,
-    orderType: String,
-    customerName: String,
-    customerPhone: String,
-    specialInstructions: String,
-    itemsSummary: String,
-    itemsLines: List<String>,
-    subtotal: Double,
-    discount: Double,
-    tax: Double,
-    grandTotal: Double,
-    paymentMethod: String,
-    source: String = "IN_APP_PREVIEW"
-  ): Result<String> {
-    val cleanRestToken = QrUrlValidator.sanitizeToken(restaurantToken)
-    val bytes = ByteArray(10)
-    random.nextBytes(bytes)
-    val hex = bytes.joinToString("") { "%02x".format(it) }
-    val orderId = "ord_${System.currentTimeMillis()}_$hex"
-    val path = "customer_orders/$orderId"
-
-    return try {
-      val payload = mutableMapOf<String, Any>(
-        "orderNumber" to orderNumber.take(40),
-        "restaurantToken" to cleanRestToken,
-        "ownerUid" to ownerUid,
-        "localRestaurantId" to localRestaurantId.coerceAtLeast(1L),
-        "qrId" to qrId.ifBlank { "DIRECT_MENU" }.take(128),
-        "tableNumber" to tableNumber.take(40),
-        "tableName" to tableName.ifBlank { "Counter" }.take(80),
-        "orderType" to (if (orderType == "Takeaway") "Takeaway" else "Dine-in"),
-        "itemsSummary" to itemsSummary.ifBlank { "Order items" }.take(1000),
-        "itemsLines" to itemsLines.take(50).ifEmpty { listOf("Order items") },
-        "subtotal" to subtotal.coerceAtLeast(0.0),
-        "discount" to discount.coerceAtLeast(0.0),
-        "tax" to tax.coerceAtLeast(0.0),
-        "grandTotal" to grandTotal.coerceAtLeast(0.01),
-        "status" to "Pending",
-        "paymentMethod" to paymentMethod.ifBlank { "Pay at Counter" }.take(40),
-        "source" to source.take(40),
-        "createdAt" to FieldValue.serverTimestamp(),
-        "updatedAt" to FieldValue.serverTimestamp()
-      )
-      if (customerName.isNotBlank()) payload["customerName"] = customerName.trim().take(80)
-      if (customerPhone.isNotBlank()) payload["customerPhone"] = customerPhone.trim().take(30)
-      if (specialInstructions.isNotBlank()) payload["specialInstructions"] = specialInstructions.trim().take(300)
-
-      requireFirestore().collection("customer_orders").document(orderId)
-        .set(payload)
-        .await()
-      Result.success(orderId)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, path)
       Result.failure(e)
     }
   }
@@ -1523,5 +1278,312 @@ class ElvoraCloudSyncRepository(context: Context) {
       ).await()
     }
     return true
+  }
+
+  // =========================================================================
+  // DIGITAL QR MENU, TABLE QR CODES, SCAN ANALYTICS & CUSTOMER ORDERS SYNC
+  // =========================================================================
+
+  suspend fun updateRestaurantMenuPublished(
+    restaurantToken: String,
+    menuPublished: Boolean
+  ): Result<Unit> {
+    val callerUid = currentOwnerUid()
+      ?: return Result.failure(IllegalStateException("Connect Google Sign-In first."))
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    val firestore = firestoreOrNull() ?: return Result.failure(IllegalStateException("Firestore unavailable."))
+    return try {
+      val acl = resolveWorkspaceAcl(firestore, cleanToken, callerUid)
+        ?: return Result.failure(IllegalStateException("Restaurant workspace not synced yet."))
+      if (acl.callerRole != "Owner" && acl.callerRole != "Manager") {
+        return Result.failure(IllegalStateException("Only Owner or Manager can publish/unpublish the digital menu."))
+      }
+      firestore.collection("restaurants").document(cleanToken).update(
+        mapOf(
+          "menuPublished" to menuPublished,
+          "updatedAt" to FieldValue.serverTimestamp()
+        )
+      ).await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "restaurants/$cleanToken")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun upsertQrCodeToCloud(
+    restaurantToken: String,
+    qr: QrCodeEntity
+  ): Result<Unit> {
+    val callerUid = currentOwnerUid()
+      ?: return Result.failure(IllegalStateException("Connect Google Sign-In first to sync table QR codes."))
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    val validatedUrl = QrUrlValidator.validatePublicMenuBaseUrl(
+      qr.targetUrl.substringBefore("/menu").substringBefore("?")
+    )
+    if (validatedUrl.isFailure || !qr.targetUrl.startsWith("https://")) {
+      return Result.failure(
+        validatedUrl.exceptionOrNull()
+          ?: IllegalArgumentException("QR targetUrl must be a public https:// URL.")
+      )
+    }
+    val firestore = requireFirestore()
+    return try {
+      val acl = resolveWorkspaceAcl(firestore, cleanToken, callerUid)
+        ?: return Result.failure(IllegalStateException("Sync restaurant catalog first before pushing QRs."))
+      if (acl.callerRole != "Owner" && acl.callerRole != "Manager") {
+        return Result.failure(IllegalStateException("Only Owner or Manager can create/update cloud QR codes."))
+      }
+      val qrRef = firestore.collection("restaurants").document(cleanToken)
+        .collection("qr_codes").document(qr.qrToken)
+      val snap = qrRef.get().await()
+      val mutableFields = mutableMapOf<String, Any>(
+        "memberUids" to acl.memberUids,
+        "qrType" to if (qr.qrType == "RESTAURANT_MENU") "RESTAURANT_MENU" else "TABLE",
+        "localTableId" to qr.tableId.coerceAtLeast(0L),
+        "tableNumber" to qr.tableNumber.trim().take(40),
+        "tableName" to qr.tableName.trim().ifBlank { "Restaurant Menu" }.take(80),
+        "area" to qr.area.trim().take(60),
+        "targetUrl" to qr.targetUrl.trim().take(500),
+        "active" to qr.isActive,
+        "updatedAt" to FieldValue.serverTimestamp()
+      )
+      if (snap.exists()) {
+        qrRef.update(mutableFields).await()
+      } else {
+        mutableFields["qrToken"] = qr.qrToken
+        mutableFields["ownerUid"] = acl.ownerUid
+        mutableFields["restaurantToken"] = cleanToken
+        mutableFields["createdAt"] = FieldValue.serverTimestamp()
+        qrRef.set(mutableFields).await()
+      }
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "restaurants/$cleanToken/qr_codes/${qr.qrToken}")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun deleteQrCodeFromCloud(restaurantToken: String, qrToken: String): Result<Unit> {
+    val callerUid = currentOwnerUid() ?: return Result.success(Unit)
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    val firestore = firestoreOrNull() ?: return Result.success(Unit)
+    return try {
+      val acl = resolveWorkspaceAcl(firestore, cleanToken, callerUid) ?: return Result.success(Unit)
+      if (acl.callerRole != "Owner" && acl.callerRole != "Manager") return Result.success(Unit)
+      firestore.collection("restaurants").document(cleanToken)
+        .collection("qr_codes").document(qrToken).delete().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
+  fun observeWorkspaceQrCodes(restaurantToken: String, memberUid: String?): Flow<List<CloudQrCodeRecord>> {
+    val uid = memberUid ?: currentOwnerUid() ?: return flowOf(emptyList())
+    val firestore = firestoreOrNull() ?: return flowOf(emptyList())
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    return firestore.collection("restaurants")
+      .document(cleanToken)
+      .collection("qr_codes")
+      .whereArrayContains("memberUids", uid)
+      .snapshots(MetadataChanges.INCLUDE)
+      .map { snap -> snap.documents.mapNotNull { CloudQrCodeRecord.fromSnapshot(it) } }
+      .catch { err ->
+        FirestoreErrorHandler.handleFirestoreError(err, OperationType.LIST, "restaurants/$cleanToken/qr_codes")
+        emit(emptyList())
+      }
+  }
+
+  fun observeQrScansForRestaurant(restaurantToken: String, memberUid: String?): Flow<List<CloudQrScanRecord>> {
+    val uid = memberUid ?: currentOwnerUid() ?: return flowOf(emptyList())
+    val firestore = firestoreOrNull() ?: return flowOf(emptyList())
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    return firestore.collection("restaurants")
+      .document(cleanToken)
+      .collection("qr_scans")
+      .whereArrayContains("memberUids", uid)
+      .snapshots(MetadataChanges.INCLUDE)
+      .map { snap -> snap.documents.mapNotNull { CloudQrScanRecord.fromSnapshot(it) } }
+      .catch { err ->
+        FirestoreErrorHandler.handleFirestoreError(err, OperationType.LIST, "restaurants/$cleanToken/qr_scans")
+        emit(emptyList())
+      }
+  }
+
+  fun observeCustomerOrdersForWorkspace(uid: String?): Flow<List<CloudCustomerOrder>> {
+    val activeUid = uid ?: currentOwnerUid() ?: return flowOf(emptyList())
+    val firestore = firestoreOrNull() ?: return flowOf(emptyList())
+    val ownerFlow = firestore.collection("customer_orders")
+      .whereEqualTo("ownerUid", activeUid)
+      .snapshots(MetadataChanges.INCLUDE)
+      .map { snap -> snap.documents.mapNotNull { CloudCustomerOrder.fromSnapshot(it) } }
+      .catch { err ->
+        FirestoreErrorHandler.handleFirestoreError(err, OperationType.LIST, "customer_orders")
+        emit(emptyList())
+      }
+
+    val memberFlow = firestore.collection("customer_orders")
+      .whereArrayContains("memberUids", activeUid)
+      .snapshots(MetadataChanges.INCLUDE)
+      .map { snap -> snap.documents.mapNotNull { CloudCustomerOrder.fromSnapshot(it) } }
+      .catch { err ->
+        FirestoreErrorHandler.handleFirestoreError(err, OperationType.LIST, "customer_orders")
+        emit(emptyList())
+      }
+
+    return combine(ownerFlow, memberFlow) { ownerList, memberList ->
+      (ownerList + memberList)
+        .associateBy { it.id }
+        .values
+        .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+    }
+  }
+
+  suspend fun submitCustomerOrderToCloud(
+    restaurantToken: String,
+    localRestaurantId: Long,
+    qrId: String,
+    idempotencyKey: String,
+    orderNumber: String,
+    tableNumber: String,
+    tableName: String,
+    orderType: String,
+    customerName: String,
+    customerPhone: String,
+    specialInstructions: String,
+    itemsSummary: String,
+    itemsLines: List<String>,
+    itemsDetails: List<Map<String, Any>>,
+    subtotal: Double,
+    discount: Double,
+    tax: Double,
+    grandTotal: Double,
+    paymentMethod: String,
+    source: String = "ANDROID_PREVIEW"
+  ): Result<CloudCustomerOrder> {
+    val firestore = requireFirestore()
+    val cleanToken = QrUrlValidator.sanitizeToken(restaurantToken)
+    return try {
+      val restSnap = firestore.collection("restaurants").document(cleanToken).get().await()
+      if (!restSnap.exists()) {
+        return Result.failure(IllegalStateException("Restaurant '$cleanToken' is not synced to cloud yet."))
+      }
+      val ownerUid = restSnap.getString("ownerUid")
+        ?: return Result.failure(IllegalStateException("Missing restaurant ownerUid."))
+      val memberUids = (restSnap.get("memberUids") as? List<*>)?.mapNotNull { it as? String }
+        ?.takeIf { it.isNotEmpty() } ?: listOf(ownerUid)
+
+      val cleanKey = idempotencyKey.trim().ifBlank { "idem_${System.currentTimeMillis()}_${(1000..9999).random()}" }
+      val deterministicId = "ord_" + sha256Hex(cleanKey).take(26)
+      val orderRef = firestore.collection("customer_orders").document(deterministicId)
+      val existing = runCatching { orderRef.get().await() }.getOrNull()
+      if (existing != null && existing.exists()) {
+        CloudCustomerOrder.fromSnapshot(existing)?.let { return Result.success(it) }
+      }
+
+      val payload = mutableMapOf<String, Any>(
+        "orderNumber" to orderNumber.trim().take(40),
+        "restaurantToken" to cleanToken,
+        "ownerUid" to ownerUid,
+        "memberUids" to memberUids.take(50),
+        "localRestaurantId" to localRestaurantId.coerceAtLeast(1L),
+        "qrId" to qrId.trim().ifBlank { "DIRECT_MENU" }.take(128),
+        "idempotencyKey" to cleanKey.take(128),
+        "tableNumber" to tableNumber.trim().take(40),
+        "tableName" to tableName.trim().ifBlank { "Walk-in" }.take(80),
+        "orderType" to if (orderType == "Takeaway") "Takeaway" else "Dine-in",
+        "customerName" to customerName.trim().ifBlank { "Guest" }.take(80),
+        "customerPhone" to customerPhone.trim().take(30),
+        "specialInstructions" to specialInstructions.trim().take(300),
+        "itemsSummary" to itemsSummary.trim().ifBlank { "Order" }.take(1000),
+        "itemsLines" to itemsLines.take(50).ifEmpty { listOf("Order Item") },
+        "subtotal" to subtotal.coerceAtLeast(0.0),
+        "discount" to discount.coerceAtLeast(0.0),
+        "tax" to tax.coerceAtLeast(0.0),
+        "grandTotal" to grandTotal.coerceAtLeast(1.0),
+        "status" to "Pending",
+        "paymentMethod" to paymentMethod.trim().ifBlank { "Pay at Counter" }.take(40),
+        "source" to source.trim().take(40),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+      )
+      if (itemsDetails.isNotEmpty()) {
+        payload["itemsDetails"] = itemsDetails.take(50)
+      }
+      orderRef.set(payload).await()
+      val savedSnap = orderRef.get().await()
+      val created = CloudCustomerOrder.fromSnapshot(savedSnap)
+        ?: CloudCustomerOrder(
+          id = deterministicId,
+          orderNumber = orderNumber,
+          restaurantToken = cleanToken,
+          ownerUid = ownerUid,
+          localRestaurantId = localRestaurantId,
+          qrId = qrId,
+          idempotencyKey = cleanKey,
+          tableNumber = tableNumber,
+          tableName = tableName,
+          orderType = orderType,
+          customerName = customerName,
+          itemsSummary = itemsSummary,
+          itemsLines = itemsLines,
+          subtotal = subtotal,
+          discount = discount,
+          tax = tax,
+          grandTotal = grandTotal,
+          status = "Pending",
+          paymentMethod = paymentMethod,
+          source = source
+        )
+      Result.success(created)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "customer_orders")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun updateCustomerOrderStatus(
+    cloudOrderId: String,
+    newStatus: String,
+    rejectionReason: String = "",
+    prepMinutes: Int = 12
+  ): Result<Unit> {
+    val uid = currentOwnerUid()
+      ?: return Result.failure(IllegalStateException("Connect Google Sign-In first."))
+    val firestore = firestoreOrNull() ?: return Result.failure(IllegalStateException("Firestore unavailable."))
+    return try {
+      val validStatus = newStatus.takeIf {
+        it in listOf("Pending", "Accepted", "Preparing", "Ready", "Completed", "Rejected", "Cancelled")
+      } ?: "Accepted"
+      val updates = mutableMapOf<String, Any>(
+        "status" to validStatus,
+        "prepMinutes" to prepMinutes.coerceIn(1, 240),
+        "updatedAt" to FieldValue.serverTimestamp()
+      )
+      if (rejectionReason.isNotBlank()) {
+        updates["rejectionReason"] = rejectionReason.trim().take(200)
+      }
+      firestore.collection("customer_orders").document(cloudOrderId).update(updates).await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "customer_orders/$cloudOrderId ($uid)")
+      Result.failure(e)
+    }
+  }
+
+  private fun sha256Hex(raw: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }
   }
 }

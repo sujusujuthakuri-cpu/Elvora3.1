@@ -30,6 +30,8 @@ interface ElvoraDao {
   suspend fun getQrCodesForRestaurantOnce(restaurantId: Long): List<QrCodeEntity>
   @Query("SELECT * FROM qr_codes WHERE qrToken = :qrToken LIMIT 1")
   suspend fun getQrCodeByToken(qrToken: String): QrCodeEntity?
+  @Query("UPDATE qr_codes SET scanCount = scanCount + 1, lastScannedMillis = :scannedAtMillis WHERE qrToken = :qrToken")
+  suspend fun incrementQrScanStats(qrToken: String, scannedAtMillis: Long)
   @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertQrCode(qr: QrCodeEntity): Long
   @Update suspend fun updateQrCode(qr: QrCodeEntity)
   @Delete suspend fun deleteQrCode(qr: QrCodeEntity)
@@ -37,6 +39,8 @@ interface ElvoraDao {
   // QR Order Links
   @Query("SELECT * FROM qr_order_links WHERE cloudOrderId = :cloudOrderId LIMIT 1")
   suspend fun getOrderLinkByCloudId(cloudOrderId: String): QrOrderLinkEntity?
+  @Query("SELECT * FROM qr_order_links WHERE idempotencyKey = :idempotencyKey LIMIT 1")
+  suspend fun getOrderLinkByIdempotencyKey(idempotencyKey: String): QrOrderLinkEntity?
   @Query("SELECT * FROM qr_order_links WHERE localOrderId = :localOrderId LIMIT 1")
   suspend fun getOrderLinkByLocalId(localOrderId: Long): QrOrderLinkEntity?
   @Query("SELECT * FROM qr_order_links")

@@ -171,15 +171,11 @@ fun ManageDashboardScreen(viewModel: ElvoraViewModel) {
         ManagementSectionCard("Multi-Device Access & Share Link", Icons.Default.Share, ElvoraGreen) {
           viewModel.navigateTo(ElvoraScreen.MultiDeviceShare)
         }
-        ManagementSectionCard("Table & Order Notification Sounds", Icons.AutoMirrored.Filled.VolumeUp, ElvoraPrimary) {
-          viewModel.navigateTo(ElvoraScreen.SoundSettings)
-        }
-        ManagementSectionCard("Digital QR Menu & Ordering Hub", Icons.Default.QrCode2, ElvoraPrimary) {
-          viewModel.selectedQrTableNumberFilter = null
+        ManagementSectionCard("Digital QR Menu & Table QRs Hub", Icons.Default.QrCode, ElvoraPrimary) {
           viewModel.navigateTo(ElvoraScreen.QrMenuHub)
         }
-        ManagementSectionCard("Customer Digital Menu Preview", Icons.Default.PhoneAndroid, ElvoraGold) {
-          viewModel.navigateTo(ElvoraScreen.CustomerMenuPreview)
+        ManagementSectionCard("Table & Order Notification Sounds", Icons.AutoMirrored.Filled.VolumeUp, ElvoraPrimary) {
+          viewModel.navigateTo(ElvoraScreen.SoundSettings)
         }
         ManagementSectionCard("Menu & Photo Customization", Icons.Default.RestaurantMenu, ElvoraPrimary) {
           viewModel.navigateTo(ElvoraScreen.Menu)

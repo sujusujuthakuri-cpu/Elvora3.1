@@ -15,6 +15,7 @@ data class CloudCustomerOrder(
   val ownerUid: String = "",
   val localRestaurantId: Long = 1L,
   val qrId: String = "DIRECT_MENU",
+  val idempotencyKey: String = "",
   val tableNumber: String = "",
   val tableName: String = "",
   val orderType: String = "Dine-in",
@@ -23,6 +24,7 @@ data class CloudCustomerOrder(
   val specialInstructions: String = "",
   val itemsSummary: String = "",
   val itemsLines: List<String> = emptyList(),
+  val itemsDetails: List<Map<String, Any>> = emptyList(),
   val subtotal: Double = 0.0,
   val discount: Double = 0.0,
   val tax: Double = 0.0,
@@ -40,6 +42,13 @@ data class CloudCustomerOrder(
       if (!doc.exists()) return null
       val data = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return null
       val rawLines = (data["itemsLines"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+      val rawDetails = (data["itemsDetails"] as? List<*>)?.mapNotNull { entry ->
+        @Suppress("UNCHECKED_CAST")
+        (entry as? Map<*, *>)?.entries?.mapNotNull { (k, v) ->
+          val ks = k as? String
+          if (ks != null && v != null) ks to v else null
+        }?.toMap()
+      } ?: emptyList()
       return CloudCustomerOrder(
         id = doc.id,
         orderNumber = data["orderNumber"] as? String ?: "",
@@ -47,6 +56,7 @@ data class CloudCustomerOrder(
         ownerUid = data["ownerUid"] as? String ?: "",
         localRestaurantId = (data["localRestaurantId"] as? Number)?.toLong() ?: 1L,
         qrId = data["qrId"] as? String ?: "DIRECT_MENU",
+        idempotencyKey = data["idempotencyKey"] as? String ?: "",
         tableNumber = data["tableNumber"] as? String ?: "",
         tableName = data["tableName"] as? String ?: "",
         orderType = data["orderType"] as? String ?: "Dine-in",
@@ -55,6 +65,7 @@ data class CloudCustomerOrder(
         specialInstructions = data["specialInstructions"] as? String ?: "",
         itemsSummary = data["itemsSummary"] as? String ?: "",
         itemsLines = rawLines,
+        itemsDetails = rawDetails,
         subtotal = (data["subtotal"] as? Number)?.toDouble() ?: 0.0,
         discount = (data["discount"] as? Number)?.toDouble() ?: 0.0,
         tax = (data["tax"] as? Number)?.toDouble() ?: 0.0,
@@ -75,7 +86,7 @@ sealed interface CloudSyncUiState {
   object NotSignedIn : CloudSyncUiState
   object Idle : CloudSyncUiState
   object Syncing : CloudSyncUiState
-  data class Synced(val syncedAtMillis: Long, val itemCount: Int, val qrCount: Int) : CloudSyncUiState
+  data class Synced(val syncedAtMillis: Long, val itemCount: Int) : CloudSyncUiState
   data class Error(val message: String) : CloudSyncUiState
 }
 
@@ -98,6 +109,9 @@ data class CloudRestaurantWorkspace(
   val publicBaseUrl: String = "",
   val memberUids: List<String> = emptyList(),
   val memberRoles: Map<String, String> = emptyMap(),
+  val menuPublished: Boolean = true,
+  val tagline: String = "",
+  val logoUrl: String = "",
   val active: Boolean = true,
   val updatedAt: Timestamp? = null
 ) {
@@ -129,6 +143,9 @@ data class CloudRestaurantWorkspace(
         publicBaseUrl = data["publicBaseUrl"] as? String ?: "",
         memberUids = rawUids,
         memberRoles = rawRoles,
+        menuPublished = data["menuPublished"] as? Boolean ?: true,
+        tagline = data["tagline"] as? String ?: "",
+        logoUrl = data["logoUrl"] as? String ?: "",
         active = data["active"] as? Boolean ?: true,
         updatedAt = data["updatedAt"] as? Timestamp
       )
@@ -519,3 +536,74 @@ data class CloudMultiDeviceSyncSummary(
   val customersSynced: Int,
   val transactionsSynced: Int
 )
+
+@Keep
+@IgnoreExtraProperties
+data class CloudQrCodeRecord(
+  @DocumentId val id: String = "",
+  val qrToken: String = "",
+  val ownerUid: String = "",
+  val restaurantToken: String = "",
+  val memberUids: List<String> = emptyList(),
+  val qrType: String = "TABLE",
+  val localTableId: Long = 0L,
+  val tableNumber: String = "",
+  val tableName: String = "",
+  val area: String = "",
+  val targetUrl: String = "",
+  val active: Boolean = true,
+  val createdAt: Timestamp? = null,
+  val updatedAt: Timestamp? = null
+) {
+  companion object {
+    fun fromSnapshot(doc: DocumentSnapshot): CloudQrCodeRecord? {
+      if (!doc.exists()) return null
+      val data = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return null
+      val rawMembers = (data["memberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+      return CloudQrCodeRecord(
+        id = doc.id,
+        qrToken = data["qrToken"] as? String ?: doc.id,
+        ownerUid = data["ownerUid"] as? String ?: "",
+        restaurantToken = data["restaurantToken"] as? String ?: "",
+        memberUids = rawMembers,
+        qrType = data["qrType"] as? String ?: "TABLE",
+        localTableId = (data["localTableId"] as? Number)?.toLong() ?: 0L,
+        tableNumber = data["tableNumber"] as? String ?: "",
+        tableName = data["tableName"] as? String ?: "",
+        area = data["area"] as? String ?: "",
+        targetUrl = data["targetUrl"] as? String ?: "",
+        active = data["active"] as? Boolean ?: true,
+        createdAt = data["createdAt"] as? Timestamp,
+        updatedAt = data["updatedAt"] as? Timestamp
+      )
+    }
+  }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CloudQrScanRecord(
+  @DocumentId val id: String = "",
+  val ownerUid: String = "",
+  val restaurantToken: String = "",
+  val qrId: String = "",
+  val tableNumber: String = "",
+  val source: String = "QR_WEB",
+  val scannedAt: Timestamp? = null
+) {
+  companion object {
+    fun fromSnapshot(doc: DocumentSnapshot): CloudQrScanRecord? {
+      if (!doc.exists()) return null
+      val data = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return null
+      return CloudQrScanRecord(
+        id = doc.id,
+        ownerUid = data["ownerUid"] as? String ?: "",
+        restaurantToken = data["restaurantToken"] as? String ?: "",
+        qrId = data["qrId"] as? String ?: "",
+        tableNumber = data["tableNumber"] as? String ?: "",
+        source = data["source"] as? String ?: "QR_WEB",
+        scannedAt = data["scannedAt"] as? Timestamp
+      )
+    }
+  }
+}

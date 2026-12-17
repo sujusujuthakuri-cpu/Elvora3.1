@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220" role="img" aria-label="Artisan Cafe Beverage">
+  <defs>
+    <linearGradient id="bgc" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F6ECE1"/>
+      <stop offset="100%" stop-color="#E5CEB8"/>
+    </linearGradient>
+    <linearGradient id="coffee" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8A4F2B"/>
+      <stop offset="100%" stop-color="#4A2512"/>
+    </linearGradient>
+  </defs>
+  <rect width="320" height="220" rx="20" fill="url(#bgc)"/>
+  <ellipse cx="160" cy="170" rx="76" ry="18" fill="#D5C4B4"/>
+  <ellipse cx="160" cy="166" rx="68" ry="14" fill="#FFFDF9" stroke="#E0D3C5" stroke-width="2"/>
+  <path d="M114 96h92c-3 44-18 68-46 68s-43-24-46-68z" fill="#FFFDF9" stroke="#DDD0C2" stroke-width="2"/>
+  <path d="M204 108c18 0 22 26 2 32" fill="none" stroke="#FFFDF9" stroke-width="8" stroke-linecap="round"/>
+  <ellipse cx="160" cy="96" rx="46" ry="15" fill="url(#coffee)" stroke="#E4D7C9" stroke-width="2"/>
+  <path d="M160 87c-9 0-16 6-16 11 0 7 16 14 16 14s16-7 16-14c0-5-7-11-16-11z" fill="#FFF8EE" opacity="0.9"/>
+  <path d="M144 62c-4-10 6-16 2-24M164 60c-4-10 6-16 2-24M182 64c-4-10 6-16 2-24" fill="none" stroke="#B68A68" stroke-width="2.5" stroke-linecap="round" opacity="0.6"/>
+</svg>

@@ -35,6 +35,14 @@
     ],
     "rewrites": [
       {
+        "source": "/menu",
+        "destination": "/menu.html"
+      },
+      {
+        "source": "/menu/**",
+        "destination": "/menu.html"
+      },
+      {
         "source": "/manage",
         "destination": "/manage.html"
       },

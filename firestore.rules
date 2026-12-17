@@ -108,6 +108,9 @@ service cloud.firestore {
              (!('tableOptions' in data) || (data.tableOptions is list && data.tableOptions.size() <= 100 && (data.tableOptions.size() == 0 || data.tableOptions[0] is string))) &&
              (!('memberUids' in data) || (isValidUidList(data.memberUids) && data.ownerUid in data.memberUids)) &&
              (!('memberRoles' in data) || (data.memberRoles is map && data.memberRoles.keys().size() <= 50)) &&
+             (!('menuPublished' in data) || data.menuPublished is bool) &&
+             (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 160)) &&
+             (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 80000)) &&
              data.active is bool;
     }
 
@@ -140,6 +143,7 @@ service cloud.firestore {
       return data.qrToken is string && data.qrToken.size() >= 4 && data.qrToken.size() <= 128 &&
              data.ownerUid is string && data.ownerUid.size() >= 6 && data.ownerUid.size() <= 128 &&
              data.restaurantToken is string && data.restaurantToken.size() >= 2 && data.restaurantToken.size() <= 64 &&
+             (!('memberUids' in data) || isOptionalUidList(data.memberUids)) &&
              data.qrType in ['RESTAURANT_MENU', 'TABLE'] &&
              (!('localTableId' in data) || (data.localTableId is int && data.localTableId >= 0)) &&
              data.tableNumber is string && data.tableNumber.size() <= 40 &&
@@ -150,6 +154,16 @@ service cloud.firestore {
              data.active is bool;
     }
 
+    function isValidQrScan(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 6 && data.ownerUid.size() <= 128 &&
+             data.restaurantToken is string && data.restaurantToken.size() >= 2 && data.restaurantToken.size() <= 64 &&
+             (!('memberUids' in data) || isOptionalUidList(data.memberUids)) &&
+             data.qrId is string && data.qrId.size() >= 2 && data.qrId.size() <= 128 &&
+             (!('tableNumber' in data) || (data.tableNumber is string && data.tableNumber.size() <= 40)) &&
+             data.source is string && data.source.size() >= 2 && data.source.size() <= 40 &&
+             isValidTimestamp(data.scannedAt);
+    }
+
     function isValidCustomerOrder(data) {
       return data.orderNumber is string && data.orderNumber.size() >= 3 && data.orderNumber.size() <= 40 &&
              data.restaurantToken is string && data.restaurantToken.size() >= 2 && data.restaurantToken.size() <= 64 &&
@@ -157,6 +171,7 @@ service cloud.firestore {
              (!('memberUids' in data) || isOptionalUidList(data.memberUids)) &&
              data.localRestaurantId is int && data.localRestaurantId >= 1 &&
              data.qrId is string && data.qrId.size() >= 2 && data.qrId.size() <= 128 &&
+             (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() >= 8 && data.idempotencyKey.size() <= 128)) &&
              data.tableNumber is string && data.tableNumber.size() <= 40 &&
              data.tableName is string && data.tableName.size() >= 1 && data.tableName.size() <= 80 &&
              data.orderType in ['Dine-in', 'Takeaway'] &&
@@ -166,6 +181,7 @@ service cloud.firestore {
              data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 1000 &&
              data.itemsLines is list && data.itemsLines.size() >= 1 && data.itemsLines.size() <= 50 &&
              data.itemsLines[0] is string &&
+             (!('itemsDetails' in data) || (data.itemsDetails is list && data.itemsDetails.size() >= 1 && data.itemsDetails.size() <= 50)) &&
              (data.subtotal is number) && data.subtotal >= 0 && data.subtotal <= 5000000 &&
              (data.discount is number) && data.discount >= 0 && data.discount <= 5000000 &&
              (data.tax is number) && data.tax >= 0 && data.tax <= 5000000 &&
@@ -326,7 +342,8 @@ service cloud.firestore {
                          'restaurantToken', 'ownerUid', 'localRestaurantId', 'restaurantName',
                          'restaurantType', 'city', 'address', 'phone', 'currency', 'currencySymbol',
                          'taxRatePercent', 'googleMapsUrl', 'publicBaseUrl', 'tableOptions',
-                         'memberUids', 'memberRoles', 'active', 'createdAt', 'updatedAt'
+                         'memberUids', 'memberRoles', 'menuPublished', 'tagline', 'logoUrl',
+                         'active', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidTimestamp(incoming().createdAt) &&
                        isValidTimestamp(incoming().updatedAt) &&
@@ -346,7 +363,8 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'localRestaurantId', 'restaurantName', 'restaurantType', 'city', 'address',
                              'phone', 'currency', 'currencySymbol', 'taxRatePercent', 'googleMapsUrl',
-                             'publicBaseUrl', 'tableOptions', 'memberUids', 'memberRoles', 'active', 'updatedAt'
+                             'publicBaseUrl', 'tableOptions', 'memberUids', 'memberRoles',
+                             'menuPublished', 'tagline', 'logoUrl', 'active', 'updatedAt'
                            ])
                          ) ||
                          // Verified Manager operational & team update (cannot change active flag or owner)
@@ -358,7 +376,8 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'restaurantName', 'restaurantType', 'city', 'address',
                              'phone', 'currency', 'currencySymbol', 'taxRatePercent', 'googleMapsUrl',
-                             'publicBaseUrl', 'tableOptions', 'memberUids', 'memberRoles', 'updatedAt'
+                             'publicBaseUrl', 'tableOptions', 'memberUids', 'memberRoles',
+                             'menuPublished', 'tagline', 'logoUrl', 'updatedAt'
                            ])
                          ) ||
                          // Invited verified-email user self-claims membership using /authorized_emails/{emailLower}
@@ -487,10 +506,13 @@ service cloud.firestore {
                          (existing().ownerUid == request.auth.uid || isRestManager(restaurantId));
       }
 
-      // QR codes under a restaurant (public single-doc get so web menu validates active QR; owner/manager list & writes)
+      // QR codes under a restaurant (public single-doc get so web menu validates active QR; owner/member list & owner/manager writes)
       match /qr_codes/{qrId} {
         allow get: if isValidId(restaurantId) && isValidId(qrId);
-        allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+        allow list: if isSignedIn() && (
+                        existing().ownerUid == request.auth.uid ||
+                        ('memberUids' in existing() && request.auth.uid in existing().memberUids)
+                      );
 
         allow create: if isSignedIn() &&
                          isValidId(restaurantId) &&
@@ -504,7 +526,7 @@ service cloud.firestore {
                            'tableNumber', 'tableName', 'targetUrl', 'active', 'createdAt', 'updatedAt'
                          ]) &&
                          incoming().keys().hasOnly([
-                           'qrToken', 'ownerUid', 'restaurantToken', 'qrType', 'localTableId',
+                           'qrToken', 'ownerUid', 'restaurantToken', 'memberUids', 'qrType', 'localTableId',
                            'tableNumber', 'tableName', 'area', 'targetUrl', 'active', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidTimestamp(incoming().createdAt) &&
@@ -522,7 +544,7 @@ service cloud.firestore {
                          isValidTimestamp(incoming().updatedAt) &&
                          isValidQrCode(incoming()) &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
-                           'qrType', 'localTableId', 'tableNumber', 'tableName', 'area',
+                           'memberUids', 'qrType', 'localTableId', 'tableNumber', 'tableName', 'area',
                            'targetUrl', 'active', 'updatedAt'
                          ]);
 
@@ -530,6 +552,47 @@ service cloud.firestore {
                          isValidId(restaurantId) &&
                          isValidId(qrId) &&
                          (existing().ownerUid == request.auth.uid || isRestManager(restaurantId));
+      }
+
+      // Append-only QR scan telemetry for admin statistics (zero get() in list; immutable)
+      match /qr_scans/{scanId} {
+        allow get: if isValidId(restaurantId) && isValidId(scanId) && isSignedIn() && (
+                       existing().ownerUid == request.auth.uid ||
+                       ('memberUids' in existing() && request.auth.uid in existing().memberUids)
+                     );
+
+        allow list: if isValidId(restaurantId) && isSignedIn() && (
+                        existing().ownerUid == request.auth.uid ||
+                        ('memberUids' in existing() && request.auth.uid in existing().memberUids)
+                      );
+
+        allow create: if isValidId(restaurantId) &&
+                         isValidId(scanId) &&
+                         scanId.size() >= 8 &&
+                         incoming().keys().hasAll([
+                           'ownerUid', 'restaurantToken', 'qrId', 'source', 'scannedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'ownerUid', 'restaurantToken', 'memberUids', 'qrId', 'tableNumber', 'source', 'scannedAt'
+                         ]) &&
+                         restExists(restaurantId) &&
+                         restData(restaurantId).active == true &&
+                         incoming().ownerUid == restData(restaurantId).ownerUid &&
+                         incoming().restaurantToken == restaurantId &&
+                         (
+                           !('memberUids' in incoming()) ||
+                           ('memberUids' in restData(restaurantId) && restData(restaurantId).memberUids.hasAll(incoming().memberUids))
+                         ) &&
+                         (
+                           incoming().qrId == 'DIRECT_MENU' ||
+                           (
+                             exists(/databases/$(database)/documents/restaurants/$(restaurantId)/qr_codes/$(incoming().qrId)) &&
+                             get(/databases/$(database)/documents/restaurants/$(restaurantId)/qr_codes/$(incoming().qrId)).data.active == true
+                           )
+                         ) &&
+                         isValidQrScan(incoming());
+
+        allow update, delete: if false;
       }
 
       // Dining Tables (all authenticated workspace members can read; Owner/Manager full write; Cashier/Waiter status update)
@@ -941,7 +1004,7 @@ service cloud.firestore {
                      ('memberUids' in existing() && request.auth.uid in existing().memberUids)
                    );
 
-      // Customers (without login) or preview/admin can submit a validated order referencing an active restaurant (and active QR if scoped)
+      // Customers (without login) or preview/admin can submit a validated order referencing an active & published restaurant (and active locked table QR)
       allow create: if isValidId(orderId) &&
                        orderId.size() >= 20 &&
                        incoming().keys().hasAll([
@@ -952,8 +1015,8 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'orderNumber', 'restaurantToken', 'ownerUid', 'memberUids', 'localRestaurantId',
-                         'qrId', 'tableNumber', 'tableName', 'orderType', 'customerName',
-                         'customerPhone', 'specialInstructions', 'itemsSummary', 'itemsLines',
+                         'qrId', 'idempotencyKey', 'tableNumber', 'tableName', 'orderType', 'customerName',
+                         'customerPhone', 'specialInstructions', 'itemsSummary', 'itemsLines', 'itemsDetails',
                          'subtotal', 'discount', 'tax', 'grandTotal', 'status', 'paymentMethod',
                          'rejectionReason', 'prepMinutes', 'source', 'createdAt', 'updatedAt'
                        ]) &&
@@ -965,6 +1028,10 @@ service cloud.firestore {
                        get(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)).data.ownerUid == incoming().ownerUid &&
                        get(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)).data.active == true &&
                        (
+                         !('menuPublished' in get(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)).data) ||
+                         get(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)).data.menuPublished == true
+                       ) &&
+                       (
                          !('memberUids' in incoming()) ||
                          (
                            'memberUids' in get(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)).data &&
@@ -975,7 +1042,11 @@ service cloud.firestore {
                          incoming().qrId == 'DIRECT_MENU' ||
                          (
                            exists(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)/qr_codes/$(incoming().qrId)) &&
-                           get(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)/qr_codes/$(incoming().qrId)).data.active == true
+                           get(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)/qr_codes/$(incoming().qrId)).data.active == true &&
+                           (
+                             get(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)/qr_codes/$(incoming().qrId)).data.qrType != 'TABLE' ||
+                             incoming().tableNumber == get(/databases/$(database)/documents/restaurants/$(incoming().restaurantToken)/qr_codes/$(incoming().qrId)).data.tableNumber
+                           )
                          )
                        );
 

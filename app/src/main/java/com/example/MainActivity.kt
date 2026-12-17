@@ -64,8 +64,6 @@ class MainActivity : ComponentActivity() {
             "Orders" -> viewModel.navigateTo(ElvoraScreen.Orders)
             "Tables" -> viewModel.navigateTo(ElvoraScreen.Tables)
             "Menu" -> viewModel.navigateTo(ElvoraScreen.Menu)
-            "QrMenuHub" -> viewModel.navigateTo(ElvoraScreen.QrMenuHub)
-            "CustomerMenuPreview" -> viewModel.navigateTo(ElvoraScreen.CustomerMenuPreview)
             "Inventory" -> viewModel.navigateTo(ElvoraScreen.Inventory)
             "LowStock" -> viewModel.navigateTo(ElvoraScreen.LowStock)
             "ShiftClosing" -> viewModel.navigateTo(ElvoraScreen.ShiftClosing)
@@ -198,9 +196,9 @@ class MainActivity : ComponentActivity() {
                   is ElvoraScreen.NepaliVideoTour -> "ELVORA Nepali Video Tour"
                   is ElvoraScreen.Profile -> "Profile"
                   is ElvoraScreen.Subscription -> "My Subscription"
-                  is ElvoraScreen.QrMenuHub -> "QR Digital Menu & Ordering"
-                  is ElvoraScreen.CustomerMenuPreview -> "Customer Menu Preview"
                   is ElvoraScreen.MultiDeviceShare -> "Multi-Device Access & Share"
+                  is ElvoraScreen.QrMenuHub -> "Digital QR Menu & Table QRs"
+                  else -> "ELVORA Cafe"
                 }
 
               val isRootTab =
@@ -316,9 +314,8 @@ class MainActivity : ComponentActivity() {
                     is ElvoraScreen.NepaliVideoTour -> ElvoraNepaliVideoTourScreen(viewModel)
                     is ElvoraScreen.Profile -> ProfileScreen(viewModel)
                     is ElvoraScreen.Subscription -> SubscriptionManagementScreen(viewModel)
-                    is ElvoraScreen.QrMenuHub -> QrMenuHubScreen(viewModel)
-                    is ElvoraScreen.CustomerMenuPreview -> CustomerMenuPreviewScreen(viewModel)
                     is ElvoraScreen.MultiDeviceShare -> MultiDeviceShareScreen(viewModel)
+                    is ElvoraScreen.QrMenuHub -> QrMenuHubScreen(viewModel)
                   }
                 }
 

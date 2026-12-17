@@ -48,5 +48,8 @@ data class RestaurantTenantEntity(
   val coverImageUrl: String = "res:img_restaurant_cover",
   val latitude: Double = 27.7116,
   val longitude: Double = 85.3156,
-  val googleMapsUrl: String = ""
+  val googleMapsUrl: String = "",
+  val menuPublished: Boolean = true,
+  val tagline: String = "",
+  val logoUrl: String = ""
 )

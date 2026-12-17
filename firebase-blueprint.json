@@ -21,6 +21,9 @@
         "tableOptions": { "type": "array" },
         "memberUids": { "type": "array" },
         "memberRoles": { "type": "object" },
+        "menuPublished": { "type": "boolean" },
+        "tagline": { "type": "string" },
+        "logoUrl": { "type": "string" },
         "active": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -93,6 +96,7 @@
         "qrToken": { "type": "string" },
         "ownerUid": { "type": "string" },
         "restaurantToken": { "type": "string" },
+        "memberUids": { "type": "array" },
         "qrType": { "type": "string", "enum": ["RESTAURANT_MENU", "TABLE"] },
         "localTableId": { "type": "integer" },
         "tableNumber": { "type": "string" },
@@ -127,6 +131,7 @@
         "memberUids": { "type": "array" },
         "localRestaurantId": { "type": "integer" },
         "qrId": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
         "tableNumber": { "type": "string" },
         "tableName": { "type": "string" },
         "orderType": { "type": "string" },
@@ -135,6 +140,7 @@
         "specialInstructions": { "type": "string" },
         "itemsSummary": { "type": "string" },
         "itemsLines": { "type": "array" },
+        "itemsDetails": { "type": "array" },
         "subtotal": { "type": "number" },
         "discount": { "type": "number" },
         "tax": { "type": "number" },
@@ -346,6 +352,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerUid", "restaurantToken", "financeUids", "type", "title", "amount", "paymentMethod", "dateMillis", "createdAt", "updatedAt"]
+    },
+    "QrScanRecord": {
+      "title": "QrScanRecord",
+      "description": "Append-only anonymized QR scan event for restaurant analytics",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "restaurantToken": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "qrId": { "type": "string" },
+        "tableNumber": { "type": "string" },
+        "source": { "type": "string" },
+        "scannedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "restaurantToken", "qrId", "source", "scannedAt"]
     }
   },
   "firestore": {
@@ -364,6 +385,10 @@
     "/restaurants/{restaurantId}/qr_codes/{qrId}": {
       "schema": "QrCodeConfig",
       "description": "Active/deactivated QR destinations per table or restaurant-wide"
+    },
+    "/restaurants/{restaurantId}/qr_scans/{scanId}": {
+      "schema": "QrScanRecord",
+      "description": "Append-only anonymized QR scan telemetry"
     },
     "/restaurants/{restaurantId}/tables/{tableId}": {
       "schema": "TableRecord",

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220" role="img" aria-label="Steamed Himalayan Momo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFF3E4"/>
+      <stop offset="100%" stop-color="#F8D8B8"/>
+    </linearGradient>
+    <radialGradient id="plate" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#EFE5DA"/>
+    </radialGradient>
+  </defs>
+  <rect width="320" height="220" rx="20" fill="url(#bg)"/>
+  <ellipse cx="160" cy="126" rx="108" ry="62" fill="#D9C3AE" opacity="0.5"/>
+  <ellipse cx="160" cy="118" rx="104" ry="58" fill="url(#plate)" stroke="#E3D2C0" stroke-width="3"/>
+  <ellipse cx="160" cy="118" rx="76" ry="38" fill="none" stroke="#F0E2D3" stroke-width="2"/>
+  <circle cx="208" cy="122" r="22" fill="#D94B2B"/>
+  <circle cx="208" cy="122" r="16" fill="#B83316"/>
+  <circle cx="204" cy="118" r="4" fill="#F68E5F"/>
+  <g fill="#FFF9F0" stroke="#D9B794" stroke-width="2">
+    <path d="M98 118c0-18 16-30 34-26 16 4 24 16 20 29-4 11-18 17-34 15-13-2-20-9-20-18z"/>
+    <path d="M130 98c2-17 19-28 36-23 15 5 22 17 17 30-5 10-19 16-35 13-12-3-19-11-18-20z"/>
+    <path d="M114 134c3-16 20-26 36-21 15 5 21 17 16 29-5 10-19 16-35 13-12-3-18-11-17-21z"/>
+  </g>
+  <g stroke="#C79F78" stroke-width="1.6" fill="none" stroke-linecap="round">
+    <path d="M118 96c4 5 5 11 4 16M128 94c2 5 2 11 1 16"/>
+    <path d="M150 77c4 5 5 11 4 16M160 76c2 5 2 11 1 16"/>
+    <path d="M134 116c4 5 5 11 4 16M144 115c2 5 2 11 1 16"/>
+  </g>
+  <circle cx="170" cy="144" r="5" fill="#4E944F"/>
+  <circle cx="178" cy="149" r="3.5" fill="#74B475"/>
+</svg>

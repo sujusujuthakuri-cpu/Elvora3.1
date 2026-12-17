@@ -1,6 +1,8 @@
 {
   "cleanUrls": true,
   "rewrites": [
+    { "source": "/menu", "destination": "/menu.html" },
+    { "source": "/menu/:path*", "destination": "/menu.html" },
     { "source": "/manage", "destination": "/manage.html" },
     { "source": "/manage/:path*", "destination": "/manage.html" }
   ],

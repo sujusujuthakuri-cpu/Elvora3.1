@@ -836,12 +836,17 @@ class ElvoraRepository(
   suspend fun getQrCodeByToken(qrToken: String): QrCodeEntity? =
     dao.getQrCodeByToken(qrToken)
 
+  suspend fun incrementQrScanStats(qrToken: String, scannedAtMillis: Long = System.currentTimeMillis()) =
+    dao.incrementQrScanStats(qrToken, scannedAtMillis)
   suspend fun insertQrCode(qr: QrCodeEntity): Long = dao.insertQrCode(qr)
   suspend fun updateQrCode(qr: QrCodeEntity) = dao.updateQrCode(qr)
   suspend fun deleteQrCode(qr: QrCodeEntity) = dao.deleteQrCode(qr)
 
   suspend fun getOrderLinkByCloudId(cloudOrderId: String): QrOrderLinkEntity? =
     dao.getOrderLinkByCloudId(cloudOrderId)
+
+  suspend fun getOrderLinkByIdempotencyKey(idempotencyKey: String): QrOrderLinkEntity? =
+    dao.getOrderLinkByIdempotencyKey(idempotencyKey)
 
   suspend fun getOrderLinkByLocalId(localOrderId: Long): QrOrderLinkEntity? =
     dao.getOrderLinkByLocalId(localOrderId)
@@ -859,6 +864,7 @@ class ElvoraRepository(
   suspend fun updateMenuItem(item: MenuItemEntity) = dao.updateMenuItem(item)
   suspend fun deleteMenuItem(item: MenuItemEntity) = dao.deleteMenuItem(item)
 
+  suspend fun getOrderById(id: Long): OrderEntity? = dao.getOrderById(id)
   suspend fun insertOrder(order: OrderEntity): Long = dao.insertOrder(order)
   suspend fun updateOrder(order: OrderEntity) = dao.updateOrder(order)
   suspend fun deleteOrder(order: OrderEntity) = dao.deleteOrder(order)

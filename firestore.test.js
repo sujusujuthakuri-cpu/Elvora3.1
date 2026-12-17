@@ -964,3 +964,102 @@ test("Multi-device Workspace Sync & Zero-Trust RBAC: Tables, POS Orders, Invento
       .delete()
   );
 });
+
+test("Menu publish switch, table-QR lock, and qr_scans telemetry rules", async () => {
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = pastDate(1000);
+
+  await assertSucceeds(
+    ownerDb.collection("restaurants").doc(RESTAURANT_ID).set(
+      validRestaurantPayload(OWNER_UID, RESTAURANT_ID, {
+        menuPublished: true,
+        memberUids: [OWNER_UID, MANAGER_UID],
+        memberRoles: { [OWNER_UID]: "Owner", [MANAGER_UID]: "Manager" },
+      })
+    )
+  );
+
+  const activeQrId = "qr_table_t1_abcd";
+  await assertSucceeds(
+    ownerDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("qr_codes")
+      .doc(activeQrId)
+      .set({
+        ...validQrPayload(activeQrId, OWNER_UID, RESTAURANT_ID, true),
+        memberUids: [OWNER_UID, MANAGER_UID],
+        targetUrl: `https://gen-lang-client-0088160025.web.app/menu?table=T1&r=${RESTAURANT_ID}&q=${activeQrId}`,
+      })
+  );
+
+  // Table QR lock: customer cannot submit T2 when scanning Table T1's QR
+  await assertFails(
+    unauthDb
+      .collection("customer_orders")
+      .doc("ord_1760000010_spoofedtable1234")
+      .set(validCustomerOrderPayload(activeQrId, "Pending", { tableNumber: "T2", tableName: "Table 2" }))
+  );
+
+  // Matching table T1 with idempotencyKey + itemsDetails succeeds
+  await assertSucceeds(
+    unauthDb
+      .collection("customer_orders")
+      .doc("ord_1760000011_validtable123456")
+      .set(
+        validCustomerOrderPayload(activeQrId, "Pending", {
+          idempotencyKey: "idem_t1_1760000011_xyz987",
+          itemsDetails: [{ localItemId: 101, name: "Crunchy Veg Momo", qty: 2, unitPrice: 220, lineTotal: 440 }],
+        })
+      )
+  );
+
+  // Public QR scan telemetry create succeeds on active QR
+  await assertSucceeds(
+    unauthDb
+      .collection("restaurants")
+      .doc(RESTAURANT_ID)
+      .collection("qr_scans")
+      .doc("scan_1760000001_ab12")
+      .set({
+        ownerUid: OWNER_UID,
+        restaurantToken: RESTAURANT_ID,
+        memberUids: [OWNER_UID, MANAGER_UID],
+        qrId: activeQrId,
+        tableNumber: "T1",
+        source: "QR_WEB",
+        scannedAt: now,
+      })
+  );
+
+  // Unauthenticated or stranger cannot list or tamper qr_scans
+  await assertFails(
+    unauthDb.collection("restaurants").doc(RESTAURANT_ID).collection("qr_scans").get()
+  );
+  await assertFails(
+    otherDb.collection("restaurants").doc(RESTAURANT_ID).collection("qr_scans").where("ownerUid", "==", OWNER_UID).get()
+  );
+  await assertFails(
+    ownerDb.collection("restaurants").doc(RESTAURANT_ID).collection("qr_scans").doc("scan_1760000001_ab12").delete()
+  );
+
+  // Owner / Manager can read scan telemetry
+  const managerDb = testEnv.authenticatedContext(MANAGER_UID).firestore();
+  await assertSucceeds(
+    managerDb.collection("restaurants").doc(RESTAURANT_ID).collection("qr_scans").where("memberUids", "array-contains", MANAGER_UID).get()
+  );
+
+  // Unpublishing menu blocks public customer orders while keeping restaurant accessible to owner
+  await assertSucceeds(
+    ownerDb.collection("restaurants").doc(RESTAURANT_ID).update({ menuPublished: false, updatedAt: pastDate(500) })
+  );
+  await assertFails(
+    unauthDb
+      .collection("customer_orders")
+      .doc("ord_1760000012_unpublished123")
+      .set(validCustomerOrderPayload(activeQrId, "Pending"))
+  );
+});
+

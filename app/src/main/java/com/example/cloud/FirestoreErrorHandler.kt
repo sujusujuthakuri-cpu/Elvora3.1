@@ -17,7 +17,7 @@ object FirestoreErrorHandler {
   private const val TAG = "FirestoreSecurity"
 
   fun handleFirestoreError(
-    error: Exception,
+    error: Throwable,
     operationType: OperationType,
     path: String
   ) {

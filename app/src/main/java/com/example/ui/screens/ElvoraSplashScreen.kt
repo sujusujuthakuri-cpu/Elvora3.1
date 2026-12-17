@@ -146,7 +146,7 @@ fun ElvoraLaunchSplashScreen(
         )
 
         Text(
-          text = "RESTAURANT POS • QR DIGITAL MENU",
+          text = "RESTAURANT & CAFE POS PLATFORM",
           fontSize = 12.sp,
           fontWeight = FontWeight.SemiBold,
           letterSpacing = 1.8.sp,

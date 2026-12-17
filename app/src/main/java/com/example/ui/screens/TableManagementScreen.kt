@@ -23,21 +23,33 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.ui.viewmodel.ElvoraScreen
 import androidx.compose.ui.unit.sp
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.qr.QrCodeGenerator
 import com.example.data.TableEntity
 import com.example.ui.theme.*
-import com.example.ui.viewmodel.ElvoraScreen
 import com.example.ui.viewmodel.ElvoraViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TableManagementScreen(viewModel: ElvoraViewModel) {
+  val context = LocalContext.current
   val tables by viewModel.tables.collectAsStateWithLifecycle()
   var selectedArea by remember { mutableStateOf("All") }
 
   var showTableDialog by remember { mutableStateOf(false) }
   var editingTable by remember { mutableStateOf<TableEntity?>(null) }
+  var selectedTableForQr by remember { mutableStateOf<TableEntity?>(null) }
 
   var tableNumberInput by remember { mutableStateOf("") }
   var tableNameInput by remember { mutableStateOf("") }
@@ -84,6 +96,15 @@ fun TableManagementScreen(viewModel: ElvoraViewModel) {
           }
         },
         actions = {
+          OutlinedButton(
+            onClick = { viewModel.navigateTo(ElvoraScreen.QrMenuHub) },
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.padding(end = 8.dp).testTag("qr_menu_hub_button")
+          ) {
+            Icon(Icons.Default.QrCode, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("QR QRs", fontSize = 13.sp)
+          }
           Button(
             onClick = { openAddDialog() },
             colors = ButtonDefaults.buttonColors(containerColor = ElvoraPrimary),
@@ -121,8 +142,46 @@ fun TableManagementScreen(viewModel: ElvoraViewModel) {
       Spacer(modifier = Modifier.height(12.dp))
 
       if (filteredTables.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-          Text("No tables in this area yet. Tap Add Table to create one.", color = ElvoraGrayText)
+        Card(
+          shape = RoundedCornerShape(16.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+          modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            Icon(Icons.Default.TableRestaurant, contentDescription = null, tint = ElvoraPrimary, modifier = Modifier.size(54.dp))
+            Text("No tables configured yet", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(
+              "Add tables to generate QR codes for customer table ordering, or load default demo tables (Main Hall, Garden, Patio, VIP & Rooftop).",
+              style = MaterialTheme.typography.bodyMedium,
+              color = ElvoraGrayText,
+              textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              Button(
+                onClick = { viewModel.loadMissingDemoData() },
+                colors = ButtonDefaults.buttonColors(containerColor = ElvoraPrimary),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.testTag("load_demo_tables_button")
+              ) {
+                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Load 12 Tables")
+              }
+              OutlinedButton(
+                onClick = { openAddDialog() },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.testTag("add_table_empty_button")
+              ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Add Table")
+              }
+            }
+          }
         }
       } else {
         LazyVerticalGrid(
@@ -194,13 +253,10 @@ fun TableManagementScreen(viewModel: ElvoraViewModel) {
                   }
                   Row {
                     IconButton(
-                      onClick = {
-                        viewModel.selectedQrTableNumberFilter = displayNumber
-                        viewModel.navigateTo(ElvoraScreen.QrMenuHub)
-                      },
+                      onClick = { selectedTableForQr = table },
                       modifier = Modifier.size(32.dp).testTag("table_qr_button_${table.id}")
                     ) {
-                      Icon(Icons.Default.QrCode2, contentDescription = "Table QR Code", tint = ElvoraPrimary, modifier = Modifier.size(17.dp))
+                      Icon(Icons.Default.QrCode, contentDescription = "View Table QR", tint = ElvoraPrimary, modifier = Modifier.size(18.dp))
                     }
                     IconButton(onClick = { openEditDialog(table) }, modifier = Modifier.size(32.dp)) {
                       Icon(Icons.Default.Edit, contentDescription = "Customize Table", tint = ElvoraBlue, modifier = Modifier.size(16.dp))
@@ -215,6 +271,95 @@ fun TableManagementScreen(viewModel: ElvoraViewModel) {
           }
         }
       }
+    }
+
+    selectedTableForQr?.let { table ->
+      val tableNum = table.tableNumber.ifBlank { table.tableName }
+      val qrUrl = viewModel.getTableQrUrl(tableNum)
+      val qrBitmap = remember(qrUrl) {
+        runCatching {
+          QrCodeGenerator.generateStyledQrBitmap(
+            url = qrUrl,
+            sizePx = 400,
+            style = com.example.qr.QrDesignStyle.ROYAL_GOLD,
+            includeCenterEmblem = false
+          )
+        }.getOrNull()
+      }
+
+      AlertDialog(
+        onDismissRequest = { selectedTableForQr = null },
+        title = {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Default.QrCode, contentDescription = null, tint = ElvoraPrimary)
+            Text("QR Code: Table $tableNum", fontWeight = FontWeight.Bold)
+          }
+        },
+        text = {
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            if (qrBitmap != null) {
+              Image(
+                bitmap = qrBitmap.asImageBitmap(),
+                contentDescription = "QR for Table $tableNum",
+                modifier = Modifier.size(200.dp).clip(RoundedCornerShape(12.dp))
+              )
+            }
+            Text(
+              "Area: ${table.area} • Capacity: ${table.capacity} Seats • Status: ${table.status}",
+              style = MaterialTheme.typography.bodySmall,
+              color = ElvoraGrayText
+            )
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = MaterialTheme.colorScheme.surfaceVariant,
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+            ) {
+              Text(
+                qrUrl,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(8.dp),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+              )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              OutlinedButton(
+                onClick = {
+                  val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                  cm.setPrimaryClip(ClipData.newPlainText("Table QR URL", qrUrl))
+                  viewModel.showMessage("Copied Table $tableNum QR link.")
+                },
+                modifier = Modifier.weight(1f)
+              ) {
+                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Copy", fontSize = 12.sp)
+              }
+              Button(
+                onClick = {
+                  runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(qrUrl)))
+                  }
+                },
+                modifier = Modifier.weight(1f)
+              ) {
+                Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Preview", fontSize = 12.sp)
+              }
+            }
+          }
+        },
+        confirmButton = {
+          TextButton(onClick = { selectedTableForQr = null }) {
+            Text("Close")
+          }
+        }
+      )
     }
 
     if (showTableDialog) {

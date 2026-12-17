@@ -53,9 +53,7 @@ const appState = {
   activeRest: null,
   role: "Waiter",
   activeTab: "dashboard",
-  ordersSubtab: "qr",
   unsubscribers: [],
-  qrOrders: [],
   posOrders: [],
   tables: [],
   menuItems: [],
@@ -64,7 +62,7 @@ const appState = {
   transactions: [],
   staff: [],
   authorizedMembers: [],
-  previousQrPendingIds: new Set(),
+  previousPosKotIds: new Set(),
   clockTimer: null,
   modalSubmitHandler: null,
 };
@@ -124,12 +122,6 @@ function getShareablePortalUrl() {
   }
   const token = appState.activeToken?.trim();
   return token ? `${base}/manage.html?r=${encodeURIComponent(token)}` : `${base}/manage.html`;
-}
-
-function getShareableCustomerMenuUrl() {
-  const base = getShareablePortalUrl().replace(/\/manage\.html.*$/, "");
-  const token = appState.activeToken?.trim();
-  return token ? `${base}/?r=${encodeURIComponent(token)}&q=DIRECT_MENU` : `${base}/`;
 }
 
 // ---------------- UI Helpers ----------------
@@ -501,7 +493,7 @@ function openWorkspace(token) {
   appState.activeToken = token;
   appState.activeRest = rest;
   appState.role = resolveUserRole(rest, appState.user.uid);
-  appState.previousQrPendingIds = new Set();
+  appState.previousPosKotIds = new Set();
   localStorage.setItem("elvora_last_workspace", token);
   populateWorkspaceSelectors(appState.workspaces, token);
 
@@ -634,46 +626,20 @@ function subscribeWorkspaceStreams(token, rest) {
   // 4. POS Orders
   appState.unsubscribers.push(
     onSnapshot(buildRoleScopedQuery(collection(db, "restaurants", token, "pos_orders"), "memberUids", "memberEmails"), (snap) => {
-      appState.posOrders = snap.docs
+      const list = snap.docs
         .map((d) => ({ id: d.id, ...d.data() }))
         .sort((a, b) => (b.timestampMillis || 0) - (a.timestampMillis || 0));
+      const activeKots = list.filter((o) => o.status === "KOT" || o.status === "Active");
+      if (appState.previousPosKotIds.size > 0) {
+        const hasNew = activeKots.some((o) => !appState.previousPosKotIds.has(o.id));
+        if (hasNew) playKdsChime();
+      }
+      appState.previousPosKotIds = new Set(activeKots.map((o) => o.id));
+      appState.posOrders = list;
       renderOrdersTab();
       renderKdsTab();
       renderDashboard();
     })
-  );
-
-  // 5. Live QR Orders (customer_orders)
-  const qrQuery = isOwner
-    ? query(collection(db, "customer_orders"), where("ownerUid", "==", user.uid))
-    : query(collection(db, "customer_orders"), where("memberUids", "array-contains", user.uid));
-  appState.unsubscribers.push(
-    onSnapshot(
-      qrQuery,
-      (snap) => {
-        const list = snap.docs
-          .map((d) => ({ id: d.id, ...d.data() }))
-          .filter((o) => o.restaurantToken === token)
-          .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
-
-        const pendingNow = list.filter((o) => o.status === "Pending");
-        if (appState.previousQrPendingIds.size > 0) {
-          const hasNew = pendingNow.some((o) => !appState.previousQrPendingIds.has(o.id));
-          if (hasNew) playKdsChime();
-        }
-        appState.previousQrPendingIds = new Set(pendingNow.map((o) => o.id));
-        appState.qrOrders = list;
-
-        const badge = el("qr-badge-rail");
-        badge.textContent = String(pendingNow.length);
-        badge.classList.toggle("hidden", pendingNow.length === 0);
-
-        renderOrdersTab();
-        renderKdsTab();
-        renderDashboard();
-      },
-      (err) => console.warn("QR orders stream:", err?.message || err)
-    )
   );
 
   // 6. Inventory
@@ -814,25 +780,20 @@ el("close-mobile-drawer").addEventListener("click", () => el("mobile-drawer").cl
 
 function renderDashboard() {
   const activePos = appState.posOrders.filter((o) => !["Completed", "Cancelled"].includes(o.status));
-  const pendingQr = appState.qrOrders.filter((o) => o.status === "Pending");
   const occupiedTables = appState.tables.filter((t) => t.status === "Occupied").length;
   const lowStock = appState.inventory.filter((i) => i.currentStock <= i.minStock);
 
   const revenueToday = appState.posOrders
     .filter((o) => o.status === "Completed")
-    .reduce((s, o) => s + Number(o.totalAmount || 0), 0) +
-    appState.qrOrders
-      .filter((o) => o.status === "Completed")
-      .reduce((s, o) => s + Number(o.grandTotal || 0), 0);
+    .reduce((s, o) => s + Number(o.totalAmount || 0), 0);
 
   const kpis = [
-    { label: "Live QR Pending", value: String(pendingQr.length), sub: `${appState.qrOrders.length} total QR orders` },
     { label: "Active POS / KDS", value: String(activePos.length), sub: `${appState.posOrders.length} total POS tickets` },
     { label: "Occupied Tables", value: `${occupiedTables} / ${appState.tables.length}`, sub: "Floor occupancy" },
     { label: "Low-Stock Alerts", value: String(lowStock.length), sub: `${appState.inventory.length} tracked items` },
   ];
   if (ROLES_FINANCE.has(appState.role)) {
-    kpis.unshift({ label: "Completed Sales", value: formatMoney(revenueToday), sub: "POS + QR completed" });
+    kpis.unshift({ label: "Completed Sales", value: formatMoney(revenueToday), sub: "Completed POS orders" });
   }
 
   el("dash-kpis").innerHTML = kpis
@@ -846,10 +807,10 @@ function renderDashboard() {
     )
     .join("");
 
-  const qrPreview = el("dash-qr-preview");
-  const recentQr = appState.qrOrders.slice(0, 4);
-  qrPreview.innerHTML = recentQr.length
-    ? recentQr
+  const posPreview = el("dash-pos-preview");
+  const recentPos = (activePos.length ? activePos : appState.posOrders).slice(0, 4);
+  posPreview.innerHTML = recentPos.length
+    ? recentPos
         .map(
           (o) => `
       <div class="ledger-row">
@@ -857,11 +818,11 @@ function renderDashboard() {
           <strong>${escapeHtml(o.orderNumber)} • ${escapeHtml(o.tableName || "Counter")}</strong>
           <div class="entity-meta">${escapeHtml(o.itemsSummary)}</div>
         </div>
-        <span class="mini-pill ${o.status === "Pending" ? "warn" : "ok"}">${escapeHtml(o.status)}</span>
+        <span class="mini-pill ${o.status === "KOT" ? "warn" : "ok"}">${escapeHtml(o.status)}</span>
       </div>`
         )
         .join("")
-    : `<p class="muted-text">No live QR customer orders yet.</p>`;
+    : `<p class="muted-text">No POS orders created yet.</p>`;
 
   const alertPreview = el("dash-alerts-preview");
   alertPreview.innerHTML = lowStock.length
@@ -881,66 +842,9 @@ function renderDashboard() {
     : `<p class="muted-text">All inventory levels are healthy.</p>`;
 }
 
-// ---------------- Orders & QR Live ----------------
-
-el("subtab-qr-btn").addEventListener("click", () => {
-  appState.ordersSubtab = "qr";
-  el("subtab-qr-btn").classList.add("active");
-  el("subtab-pos-btn").classList.remove("active");
-  el("qr-orders-list").classList.remove("hidden");
-  el("pos-orders-list").classList.add("hidden");
-});
-
-el("subtab-pos-btn").addEventListener("click", () => {
-  appState.ordersSubtab = "pos";
-  el("subtab-pos-btn").classList.add("active");
-  el("subtab-qr-btn").classList.remove("active");
-  el("pos-orders-list").classList.remove("hidden");
-  el("qr-orders-list").classList.add("hidden");
-});
+// ---------------- POS Orders & KDS ----------------
 
 function renderOrdersTab() {
-  const qrContainer = el("qr-orders-list");
-  qrContainer.innerHTML = appState.qrOrders.length
-    ? ""
-    : `<div class="panel-card"><p class="muted-text">No QR web orders received yet for this cafe.</p></div>`;
-
-  appState.qrOrders.forEach((order) => {
-    const isTerminal = ["Completed", "Rejected", "Cancelled"].includes(order.status);
-    const card = document.createElement("article");
-    card.className = `entity-card ${order.status === "Pending" ? "alert-border" : ""}`;
-    card.innerHTML = `
-      <div class="entity-top">
-        <div>
-          <h3 class="entity-title">${escapeHtml(order.orderNumber)}</h3>
-          <div class="entity-meta">${escapeHtml(order.tableName)} • ${escapeHtml(order.orderType)} • ${escapeHtml(order.customerName || "Guest")}</div>
-        </div>
-        <span class="mini-pill ${order.status === "Pending" ? "warn" : order.status === "Rejected" ? "danger" : "ok"}">${escapeHtml(order.status)}</span>
-      </div>
-      <div class="entity-meta">${escapeHtml(order.itemsSummary)}</div>
-      ${order.specialInstructions ? `<div class="entity-meta"><strong>Note:</strong> ${escapeHtml(order.specialInstructions)}</div>` : ""}
-      <div class="entity-top">
-        <strong>${formatMoney(order.grandTotal)}</strong>
-        <span class="entity-meta">${escapeHtml(order.paymentMethod)}</span>
-      </div>
-      ${!isTerminal ? `<div class="btn-row" data-qr-actions></div>` : ""}
-    `;
-    if (!isTerminal) {
-      const actions = card.querySelector("[data-qr-actions]");
-      if (order.status === "Pending") {
-        actions.appendChild(actionBtn("Accept (15m)", "btn-primary compact", () => updateQrOrder(order.id, "Accepted", 15)));
-        actions.appendChild(actionBtn("Reject", "btn-danger-outline", () => updateQrOrder(order.id, "Rejected", null, "Kitchen busy / item unavailable")));
-      } else if (order.status === "Accepted") {
-        actions.appendChild(actionBtn("Start Preparing", "btn-primary compact", () => updateQrOrder(order.id, "Preparing")));
-      } else if (order.status === "Preparing") {
-        actions.appendChild(actionBtn("Mark Ready", "btn-primary compact", () => updateQrOrder(order.id, "Ready")));
-      } else if (order.status === "Ready") {
-        actions.appendChild(actionBtn("Complete", "btn-primary compact", () => updateQrOrder(order.id, "Completed")));
-      }
-    }
-    qrContainer.appendChild(card);
-  });
-
   const posContainer = el("pos-orders-list");
   posContainer.innerHTML = appState.posOrders.length
     ? ""
@@ -980,25 +884,19 @@ function renderOrdersTab() {
 
 function renderKdsTab() {
   const kdsGrid = el("kds-tickets-grid");
-  const activeQr = appState.qrOrders
-    .filter((o) => ["Pending", "Accepted", "Preparing", "Ready"].includes(o.status))
-    .map((o) => ({ kind: "QR", ...o }));
-  const activePos = appState.posOrders
-    .filter((o) => ["Active", "KOT", "Ready"].includes(o.status))
-    .map((o) => ({ kind: "POS", ...o }));
+  const activePos = appState.posOrders.filter((o) => ["Active", "KOT", "Ready"].includes(o.status));
 
-  const combined = [...activeQr, ...activePos];
-  kdsGrid.innerHTML = combined.length
+  kdsGrid.innerHTML = activePos.length
     ? ""
     : `<div class="panel-card"><p class="muted-text">Kitchen queue is clear!</p></div>`;
 
-  combined.forEach((ticket) => {
+  activePos.forEach((ticket) => {
     const card = document.createElement("article");
-    card.className = `entity-card ${ticket.status === "Pending" || ticket.status === "KOT" ? "alert-border" : ""}`;
+    card.className = `entity-card ${ticket.status === "KOT" ? "alert-border" : ""}`;
     card.innerHTML = `
       <div class="entity-top">
         <div>
-          <span class="mini-pill">${ticket.kind} TICKET</span>
+          <span class="mini-pill">POS TICKET</span>
           <h3 class="entity-title" style="margin-top:6px;">${escapeHtml(ticket.orderNumber)} • ${escapeHtml(ticket.tableName)}</h3>
         </div>
         <span class="mini-pill warn">${escapeHtml(ticket.status)}</span>
@@ -1007,37 +905,13 @@ function renderKdsTab() {
       <div class="btn-row" data-kds-actions></div>
     `;
     const actions = card.querySelector("[data-kds-actions]");
-    if (ticket.kind === "QR") {
-      if (ticket.status === "Pending") {
-        actions.appendChild(actionBtn("Accept & Fire", "btn-primary compact", () => updateQrOrder(ticket.id, "Preparing", 15)));
-      } else if (ticket.status === "Accepted") {
-        actions.appendChild(actionBtn("Preparing", "btn-primary compact", () => updateQrOrder(ticket.id, "Preparing")));
-      } else if (ticket.status === "Preparing") {
-        actions.appendChild(actionBtn("Mark Ready", "btn-primary compact", () => updateQrOrder(ticket.id, "Ready")));
-      } else if (ticket.status === "Ready") {
-        actions.appendChild(actionBtn("Mark Served", "btn-secondary", () => updateQrOrder(ticket.id, "Completed")));
-      }
-    } else {
-      if (ticket.status === "KOT" || ticket.status === "Active") {
-        actions.appendChild(actionBtn("Mark Ready", "btn-primary compact", () => updatePosOrderStatus(ticket.id, "Ready")));
-      } else if (ticket.status === "Ready") {
-        actions.appendChild(actionBtn("Complete", "btn-secondary", () => updatePosOrderStatus(ticket.id, "Completed")));
-      }
+    if (ticket.status === "KOT" || ticket.status === "Active") {
+      actions.appendChild(actionBtn("Mark Ready", "btn-primary compact", () => updatePosOrderStatus(ticket.id, "Ready")));
+    } else if (ticket.status === "Ready") {
+      actions.appendChild(actionBtn("Complete", "btn-secondary", () => updatePosOrderStatus(ticket.id, "Completed")));
     }
     kdsGrid.appendChild(card);
   });
-}
-
-async function updateQrOrder(orderId, status, prepMinutes = null, rejectionReason = null) {
-  const payload = { status, updatedAt: serverTimestamp() };
-  if (prepMinutes) payload.prepMinutes = prepMinutes;
-  if (rejectionReason) payload.rejectionReason = rejectionReason;
-  try {
-    await updateDoc(doc(db, "customer_orders", orderId), payload);
-    toast(`QR order marked ${status}`, "success");
-  } catch (err) {
-    toast(err?.message || "Failed to update QR order.", "error");
-  }
 }
 
 async function updatePosOrderStatus(orderId, status) {
@@ -1351,7 +1225,7 @@ function openMenuFormModal(existingItem = null) {
       };
       if (existingItem) {
         await updateDoc(doc(db, "restaurants", appState.activeToken, "menu_items", existingItem.id), payload);
-        toast("Menu item updated (Customer QR Menu synced).", "success");
+        toast("Menu item updated & synced across devices.", "success");
       } else {
         const id = makeDocId("item");
         await setDoc(doc(db, "restaurants", appState.activeToken, "menu_items", id), {
@@ -1365,7 +1239,7 @@ function openMenuFormModal(existingItem = null) {
           createdAt: serverTimestamp(),
           ...payload,
         });
-        toast("New dish published to Menu & QR Menu!", "success");
+        toast("New dish published across all devices!", "success");
       }
       return true;
     }
@@ -1902,12 +1776,6 @@ el("messenger-copy-btn").addEventListener("click", async () => {
   }
   window.open(`mailto:?subject=${encodeURIComponent(`${cafeName} — ELVORA Access`)}&body=${encodeURIComponent(url)}`, "_blank", "noopener");
 });
-
-function openCustomerMenuPreview() {
-  window.open(getShareableCustomerMenuUrl(), "_blank", "noopener");
-}
-el("open-qr-menu-btn").addEventListener("click", openCustomerMenuPreview);
-el("drawer-open-customer-menu").addEventListener("click", openCustomerMenuPreview);
 
 // ---------------- Dynamic Modal Helpers ----------------
 

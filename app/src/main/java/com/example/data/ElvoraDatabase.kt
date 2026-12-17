@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
     QrCodeEntity::class,
     QrOrderLinkEntity::class
   ],
-  version = 16,
+  version = 17,
   exportSchema = false
 )
 abstract class ElvoraDatabase : RoomDatabase() {
@@ -249,6 +249,45 @@ abstract class ElvoraDatabase : RoomDatabase() {
       }
     }
 
+    val MIGRATION_16_17 = object : Migration(16, 17) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        ensureMenuItemsColumns(db)
+        val qrCols = tableColumns(db, "qr_codes")
+        if (qrCols.isEmpty()) {
+          ensureQrSchemaExact(db)
+        }
+        val refreshedQrCols = tableColumns(db, "qr_codes")
+        if ("scanCount" !in refreshedQrCols) {
+          db.execSQL("ALTER TABLE `qr_codes` ADD COLUMN `scanCount` INTEGER NOT NULL DEFAULT 0")
+        }
+        if ("lastScannedMillis" !in refreshedQrCols) {
+          db.execSQL("ALTER TABLE `qr_codes` ADD COLUMN `lastScannedMillis` INTEGER NOT NULL DEFAULT 0")
+        }
+        if ("generationCount" !in refreshedQrCols) {
+          db.execSQL("ALTER TABLE `qr_codes` ADD COLUMN `generationCount` INTEGER NOT NULL DEFAULT 1")
+        }
+
+        val linkCols = tableColumns(db, "qr_order_links")
+        if (linkCols.isNotEmpty() && "idempotencyKey" !in linkCols) {
+          db.execSQL("ALTER TABLE `qr_order_links` ADD COLUMN `idempotencyKey` TEXT NOT NULL DEFAULT ''")
+        }
+        db.execSQL("CREATE INDEX IF NOT EXISTS `idx_qr_order_idempotency` ON `qr_order_links` (`idempotencyKey`)")
+
+        val tenantCols = tableColumns(db, "restaurant_tenants")
+        if (tenantCols.isNotEmpty()) {
+          if ("menuPublished" !in tenantCols) {
+            db.execSQL("ALTER TABLE `restaurant_tenants` ADD COLUMN `menuPublished` INTEGER NOT NULL DEFAULT 1")
+          }
+          if ("tagline" !in tenantCols) {
+            db.execSQL("ALTER TABLE `restaurant_tenants` ADD COLUMN `tagline` TEXT NOT NULL DEFAULT ''")
+          }
+          if ("logoUrl" !in tenantCols) {
+            db.execSQL("ALTER TABLE `restaurant_tenants` ADD COLUMN `logoUrl` TEXT NOT NULL DEFAULT ''")
+          }
+        }
+      }
+    }
+
     fun getDatabase(context: Context): ElvoraDatabase {
       return INSTANCE
         ?: synchronized(this) {
@@ -269,7 +308,8 @@ abstract class ElvoraDatabase : RoomDatabase() {
                 MIGRATION_12_13,
                 MIGRATION_13_14,
                 MIGRATION_14_15,
-                MIGRATION_15_16
+                MIGRATION_15_16,
+                MIGRATION_16_17
               )
               .fallbackToDestructiveMigration(dropAllTables = true)
               .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)

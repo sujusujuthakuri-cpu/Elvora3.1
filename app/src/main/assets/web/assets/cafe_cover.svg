@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 320" role="img" aria-label="ELVORA Cafe Ambient Cover">
+  <defs>
+    <linearGradient id="heroGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2D1911"/>
+      <stop offset="55%" stop-color="#5B2D18"/>
+      <stop offset="100%" stop-color="#B95119"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="80%" cy="20%" r="60%">
+      <stop offset="0%" stop-color="#F6B87A" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#F6B87A" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="800" height="320" fill="url(#heroGrad)"/>
+  <rect width="800" height="320" fill="url(#glow)"/>
+  <circle cx="670" cy="80" r="140" fill="#FFFFFF" opacity="0.05"/>
+  <circle cx="710" cy="240" r="105" fill="#F7C27D" opacity="0.08"/>
+  <circle cx="110" cy="270" r="95" fill="#FFFFFF" opacity="0.04"/>
+  <g transform="translate(610,75)" opacity="0.22" fill="none" stroke="#FFF4E6" stroke-width="4">
+    <path d="M20 75h90c-4 45-20 68-45 68S24 120 20 75z"/>
+    <path d="M108 88c18 0 22 26 2 32"/>
+    <path d="M46 46c-4-12 8-18 3-28M68 42c-4-12 8-18 3-28M90 48c-4-12 8-18 3-28" stroke-linecap="round"/>
+  </g>
+</svg>

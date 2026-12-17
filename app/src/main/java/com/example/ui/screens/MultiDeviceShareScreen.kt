@@ -288,7 +288,7 @@ fun MultiDeviceShareScreen(viewModel: ElvoraViewModel) {
               }
 
               Text(
-                "No Google Play Store install required. Team members open this HTTPS link in Chrome or Safari and sign in with an authorized account. Customer QR menus stay completely separate on /.",
+                "No Google Play Store install required. Authorized team members open this HTTPS link in Chrome or Safari and sign in securely.",
                 color = Color(0xFFD6D3D1),
                 fontSize = 11.sp,
                 lineHeight = 16.sp
@@ -588,7 +588,7 @@ fun MultiDeviceShareScreen(viewModel: ElvoraViewModel) {
                   is CloudSyncUiState.Syncing -> "Synchronizing catalog & operational records..."
                   is CloudSyncUiState.Synced -> {
                     val ts = SimpleDateFormat("MMM dd, hh:mm a", Locale.getDefault()).format(Date(st.syncedAtMillis))
-                    "Last synced $ts • ${st.itemCount} menu items • ${st.qrCount} QRs"
+                    "Last synced $ts • ${st.itemCount} menu items"
                   }
                   is CloudSyncUiState.Error -> "Sync warning: ${st.message}"
                   else -> "Live Firestore sync active on this workspace"

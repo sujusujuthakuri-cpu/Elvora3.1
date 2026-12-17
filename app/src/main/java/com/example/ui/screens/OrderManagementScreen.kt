@@ -26,10 +26,6 @@ import com.example.ui.viewmodel.ElvoraViewModel
 fun OrderManagementScreen(viewModel: ElvoraViewModel) {
   val context = LocalContext.current
   val orders by viewModel.orders.collectAsStateWithLifecycle()
-  val cloudOrders by viewModel.cloudCustomerOrders.collectAsStateWithLifecycle()
-  val qrLinks by viewModel.qrOrderLinks.collectAsStateWithLifecycle()
-  val linkedLocalOrderIds = remember(qrLinks) { qrLinks.map { it.localOrderId }.toSet() }
-  val pendingQrCount = remember(cloudOrders) { cloudOrders.count { it.status.equals("Pending", ignoreCase = true) } }
   var selectedTab by remember { mutableStateOf(0) }
   var searchQuery by remember { mutableStateOf("") }
   var receiptOrder by remember { mutableStateOf<OrderEntity?>(null) }
@@ -79,33 +75,6 @@ fun OrderManagementScreen(viewModel: ElvoraViewModel) {
         Spacer(modifier = Modifier.width(4.dp))
         Text("New", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
       }
-      FilledTonalIconButton(
-        onClick = { viewModel.navigateTo(ElvoraScreen.QrMenuHub) }
-      ) {
-        Icon(Icons.Default.QrCode2, contentDescription = "Open QR Orders Hub", tint = ElvoraPrimary)
-      }
-    }
-
-    if (pendingQrCount > 0) {
-      Spacer(modifier = Modifier.height(8.dp))
-      Card(
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = ElvoraPrimary.copy(alpha = 0.12f)),
-        onClick = { viewModel.navigateTo(ElvoraScreen.QrMenuHub) },
-        modifier = Modifier.fillMaxWidth()
-      ) {
-        Row(
-          modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = ElvoraPrimary, modifier = Modifier.size(18.dp))
-            Text("$pendingQrCount new QR Customer Order(s) waiting", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = ElvoraPrimary)
-          }
-          Text("Review →", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = ElvoraPrimary)
-        }
-      }
     }
 
     Spacer(modifier = Modifier.height(10.dp))
@@ -150,17 +119,6 @@ fun OrderManagementScreen(viewModel: ElvoraViewModel) {
               ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                   Text(order.orderNumber, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                  if (order.id in linkedLocalOrderIds || order.orderNumber.startsWith("QR-")) {
-                    Surface(shape = RoundedCornerShape(6.dp), color = ElvoraCharcoal) {
-                      Text(
-                        "QR",
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                      )
-                    }
-                  }
                   Surface(
                     shape = RoundedCornerShape(6.dp),
                     color = when (order.orderType) {

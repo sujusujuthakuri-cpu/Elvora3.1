@@ -1,26 +1,22 @@
 package com.example
 
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
 import android.graphics.Color
-import androidx.compose.ui.test.hasScrollToNodeAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ElvoraDatabase
-import com.example.data.QrCodeEntity
 import com.example.qr.QrCodeGenerator
 import com.example.qr.QrUrlValidator
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -108,7 +104,7 @@ class QrMenuSystemUnitTest {
   }
 
   @Test
-  fun `app opens splash, navigates login, signs in, and opens dashboard and QR screens cleanly`() {
+  fun `app opens dashboard without any Menu QR or Table QR controls`() {
     composeRule.waitForIdle()
     val splashNodes = composeRule.onAllNodesWithTag("elvora_splash_screen").fetchSemanticsNodes()
     if (splashNodes.isNotEmpty()) {
@@ -128,14 +124,10 @@ class QrMenuSystemUnitTest {
     }
     composeRule.waitForIdle()
 
-    composeRule.onNodeWithTag("dashboard_lazy_column").performScrollToNode(hasText("QR Menu & Ordering"))
-    composeRule.onNodeWithText("QR Menu & Ordering").performClick()
-    composeRule.waitForIdle()
-    composeRule.onNodeWithText("QR Digital Menu & Ordering").assertExists()
-
-    composeRule.onNodeWithTag("qr_hub_preview_button").performClick()
-    composeRule.waitForIdle()
-    composeRule.onNodeWithText("Customer Digital Menu Preview").assertExists()
+    assertTrue(composeRule.onAllNodesWithText("QR Menu & Ordering").fetchSemanticsNodes().isEmpty())
+    assertTrue(composeRule.onAllNodesWithText("Preview QR Menu").fetchSemanticsNodes().isEmpty())
+    assertTrue(composeRule.onAllNodesWithTag("qr_hub_preview_button").fetchSemanticsNodes().isEmpty())
+    assertTrue(composeRule.onAllNodesWithContentDescription("Table QR Code").fetchSemanticsNodes().isEmpty())
   }
 
   @Test
@@ -177,35 +169,31 @@ class QrMenuSystemUnitTest {
   }
 
   @Test
-  fun `buildQrMenuUrl generates complete public HTTPS URLs for restaurant-wide and table QR codes`() {
-    val restaurantRes = QrUrlValidator.buildQrMenuUrl(
+  fun `buildPlatformPortalUrl generates complete public HTTPS URLs for multi-device portal sharing`() {
+    val generalRes = QrUrlValidator.buildPlatformPortalUrl(
       baseUrl = QrUrlValidator.DEFAULT_PUBLIC_MENU_BASE_URL,
-      restaurantToken = "elvora-himalaya",
-      qrToken = "qr_main_menu_01",
-      tableNumber = null
+      restaurantToken = null
     )
-    assertTrue(restaurantRes.isSuccess)
+    assertTrue(generalRes.isSuccess)
     assertEquals(
-      "https://gen-lang-client-0088160025.web.app/?r=elvora-himalaya&q=qr_main_menu_01",
-      restaurantRes.getOrNull()
+      "https://gen-lang-client-0088160025.web.app/manage.html",
+      generalRes.getOrNull()
     )
 
-    val tableRes = QrUrlValidator.buildQrMenuUrl(
+    val workspaceRes = QrUrlValidator.buildPlatformPortalUrl(
       baseUrl = "https://cafe.example.com",
-      restaurantToken = "elvora-himalaya",
-      qrToken = "qr_tbl_t04",
-      tableNumber = "T 4"
+      restaurantToken = "elvora-himalaya"
     )
-    assertTrue(tableRes.isSuccess)
-    val built = tableRes.getOrThrow()
-    assertTrue(built.startsWith("https://cafe.example.com/?r=elvora-himalaya&q=qr_tbl_t04&t="))
+    assertTrue(workspaceRes.isSuccess)
+    val built = workspaceRes.getOrThrow()
+    assertEquals("https://cafe.example.com/manage.html?r=elvora-himalaya", built)
     assertFalse(built.contains("localhost"))
     assertFalse(built.contains("192.168."))
   }
 
   @Test
-  fun `generateQrBitmap produces crisp square matrix with dark and light modules`() {
-    val url = "https://gen-lang-client-0088160025.web.app/?r=elvora-cafe&q=qr_table_1&t=1"
+  fun `generateQrBitmap produces crisp square matrix with dark and light modules for portal sharing`() {
+    val url = "https://gen-lang-client-0088160025.web.app/manage.html?r=elvora-cafe"
     val bitmap = QrCodeGenerator.generateQrBitmap(url, sizePx = 240)
     assertEquals(240, bitmap.width)
     assertEquals(240, bitmap.height)
@@ -223,47 +211,5 @@ class QrMenuSystemUnitTest {
     }
     assertTrue("QR bitmap should contain dark modules", hasDark)
     bitmap.recycle()
-  }
-
-  @Test
-  fun `createBrandedPosterBitmap, exportQrPng, and exportQrPdf create non-empty printable assets`() = runBlocking {
-    val context = ApplicationProvider.getApplicationContext<Context>()
-    val tableQr = QrCodeEntity(
-      id = 1L,
-      restaurantId = 1L,
-      qrToken = "qr_table_t01",
-      qrType = "TABLE",
-      tableId = 10L,
-      tableNumber = "T1",
-      tableName = "Table T1",
-      area = "Patio",
-      targetUrl = "https://gen-lang-client-0088160025.web.app/?r=elvora-cafe&q=qr_table_t01&t=T1"
-    )
-    val mainQr = QrCodeEntity(
-      id = 2L,
-      restaurantId = 1L,
-      qrToken = "qr_main_menu",
-      qrType = "RESTAURANT_MENU",
-      tableName = "Restaurant Menu",
-      area = "All Areas",
-      targetUrl = "https://gen-lang-client-0088160025.web.app/?r=elvora-cafe&q=qr_main_menu"
-    )
-
-    val poster = QrCodeGenerator.createBrandedPosterBitmap(tableQr, "ELVORA Roastery", widthPx = 540, heightPx = 720)
-    assertEquals(540, poster.width)
-    assertEquals(720, poster.height)
-    poster.recycle()
-
-    val pngResult = QrCodeGenerator.exportQrPng(context, tableQr, "ELVORA Roastery")
-    assertTrue("Exported PNG should exist", pngResult.internalFile.exists())
-    assertTrue("Exported PNG should be non-empty", pngResult.internalFile.length() > 100L)
-
-    val singlePdf = QrCodeGenerator.exportQrPdf(context, listOf(tableQr), "ELVORA Roastery", "TestSingle")
-    assertTrue("Single-card PDF should exist", singlePdf.internalFile.exists())
-    assertTrue("Single-card PDF should be non-empty", singlePdf.internalFile.length() > 100L)
-
-    val batchPdf = QrCodeGenerator.exportQrPdf(context, listOf(mainQr, tableQr), "ELVORA Roastery", "TestBatch")
-    assertTrue("Batch PDF should exist", batchPdf.internalFile.exists())
-    assertTrue("Batch PDF should be non-empty", batchPdf.internalFile.length() > 100L)
   }
 }

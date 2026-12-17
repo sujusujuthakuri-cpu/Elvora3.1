@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#2D1911" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>ELVORA — Digital QR Menu &amp; Ordering</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./assets/elvora_logo.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./menu.css" />
+</head>
+<body>
+  <!-- Toast & Connectivity Banner -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  <div id="offline-banner" class="offline-banner hidden">
+    <span>⚠️ You are offline. Menu cached locally. Orders will be queued until reconnected.</span>
+  </div>
+
+  <!-- Loading State -->
+  <div id="menu-loading" class="menu-state-screen">
+    <div class="spinner" aria-hidden="true"></div>
+    <h1>Loading ELVORA Menu...</h1>
+    <p>Detecting table &amp; connecting to live cafe catalog.</p>
+  </div>
+
+  <!-- Error / Deactivated QR State -->
+  <div id="menu-error-screen" class="menu-state-screen hidden">
+    <div class="error-icon">🚫</div>
+    <h1 id="error-title">Menu Unavailable</h1>
+    <p id="error-desc">This QR code or restaurant menu is currently inactive or unpublished.</p>
+    <a href="./manage.html" class="btn-primary" style="margin-top:16px; display:inline-block; text-decoration:none;">Open Staff Portal</a>
+  </div>
+
+  <!-- Main Digital Menu Shell -->
+  <div id="menu-shell" class="menu-shell hidden">
+    <!-- Restaurant Header Banner -->
+    <header class="menu-header">
+      <div class="header-inner">
+        <div class="brand-row">
+          <img id="rest-logo" src="./assets/elvora_logo.svg" alt="Cafe Logo" class="cafe-logo" />
+          <div>
+            <h1 id="rest-name">ELVORA Cafe</h1>
+            <p id="rest-tagline" class="rest-tagline">Fine Dining &amp; Artisan Roastery</p>
+          </div>
+        </div>
+        <div class="header-meta-row">
+          <span id="table-locked-chip" class="table-chip locked hidden">🔒 Table Locked</span>
+          <span id="rest-city-pill" class="info-pill">Kathmandu</span>
+          <a id="rest-maps-link" class="maps-btn hidden" href="#" target="_blank" rel="noopener">📍 Google Maps</a>
+        </div>
+      </div>
+    </header>
+
+    <!-- Search & Quick Filters -->
+    <div class="filter-bar">
+      <div class="search-box">
+        <input id="menu-search-input" type="search" placeholder="Search dishes, beverages, combos..." aria-label="Search menu" />
+      </div>
+      <div id="category-pills" class="category-pills" role="tablist">
+        <button class="cat-pill active" data-cat="all" role="tab" type="button">All Items</button>
+      </div>
+      <div class="dietary-row">
+        <label class="toggle-pill">
+          <input id="filter-veg-only" type="checkbox" />
+          <span>🌱 Veg Only</span>
+        </label>
+        <label class="toggle-pill">
+          <input id="filter-offers-only" type="checkbox" />
+          <span>🔥 Special Offers</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- Dishes Catalog Grid -->
+    <main class="menu-main">
+      <div id="menu-catalog-grid" class="catalog-grid"></div>
+    </main>
+
+    <!-- Floating Cart Bar (Appears when cart has items) -->
+    <div id="floating-cart-bar" class="floating-cart-bar hidden" aria-label="Cart Summary">
+      <div class="fc-info">
+        <span id="fc-count">0 items</span>
+        <strong id="fc-total">Rs. 0</strong>
+      </div>
+      <button id="open-cart-drawer-btn" class="btn-primary" type="button">Review Order &amp; Checkout &rarr;</button>
+    </div>
+  </div>
+
+  <!-- CART & CHECKOUT BOTTOM DRAWER / MODAL -->
+  <div id="cart-drawer" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cart-drawer-title">
+    <div class="drawer-panel cart-panel">
+      <div class="drawer-header">
+        <h2 id="cart-drawer-title">Your Order Summary</h2>
+        <button id="close-cart-btn" class="icon-btn" type="button" aria-label="Close cart">&times;</button>
+      </div>
+
+      <div class="cart-body">
+        <div id="cart-items-list" class="cart-items-list"></div>
+
+        <div class="cart-form-section">
+          <h3>Dining Details</h3>
+          <div class="field-group">
+            <label for="order-table-input">Table Number *</label>
+            <input id="order-table-input" type="text" placeholder="e.g. Table 1 (T1)" required />
+            <small id="table-lock-hint" class="muted-text">Locked automatically from table QR scan.</small>
+          </div>
+          <div class="two-col">
+            <div class="field-group">
+              <label for="customer-name-input">Your Name *</label>
+              <input id="customer-name-input" type="text" placeholder="Aarav Sharma" required />
+            </div>
+            <div class="field-group">
+              <label for="customer-phone-input">Phone Number</label>
+              <input id="customer-phone-input" type="tel" placeholder="9841234567" />
+            </div>
+          </div>
+          <div class="field-group">
+            <label for="special-notes-input">Special Instructions / Allergies</label>
+            <input id="special-notes-input" type="text" placeholder="e.g. Less spicy, extra achar" maxlength="250" />
+          </div>
+          <div class="field-group">
+            <label for="payment-method-select">Payment Method</label>
+            <select id="payment-method-select">
+              <option value="Pay at Counter">Pay at Counter (Cash / Card)</option>
+              <option value="Pay at Table">Pay at Table (Esewa / Fonepay QR)</option>
+              <option value="Online Payment">Online Mobile Banking</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="bill-summary-card">
+          <div class="bill-row"><span>Subtotal</span><span id="bill-subtotal">Rs. 0</span></div>
+          <div class="bill-row"><span>Tax (<span id="tax-percent-label">13</span>%)</span><span id="bill-tax">Rs. 0</span></div>
+          <div class="bill-row total"><span>Grand Total</span><span id="bill-grandtotal">Rs. 0</span></div>
+        </div>
+      </div>
+
+      <div class="drawer-footer">
+        <button id="submit-order-btn" class="btn-primary full" type="button">Submit Order to Kitchen</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CUSTOMIZATION MODAL -->
+  <div id="customize-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cust-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="cust-modal-title">Customize Item</h2>
+        <button id="close-cust-btn" class="icon-btn" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div id="cust-modal-body" class="modal-body stack-form"></div>
+      <div class="drawer-footer" style="padding:16px;">
+        <button id="add-customized-item-btn" class="btn-primary full" type="button">Add to Cart</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ORDER SUCCESS / LIVE TRACKING MODAL -->
+  <div id="order-success-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="success-modal-title">
+    <div class="modal-card success-card">
+      <div class="success-icon">🎉</div>
+      <h2 id="success-modal-title">Order Received!</h2>
+      <p id="success-order-num" class="success-ord-num">Order #ELV-QR-1001</p>
+      <p id="success-table-text" class="muted-text">Table T1 • Sent to Kitchen</p>
+
+      <div class="status-timeline">
+        <div class="timeline-step active" id="ts-pending">
+          <span class="dot"></span>
+          <div><strong>Order Pending</strong><span>Waiting for kitchen acceptance</span></div>
+        </div>
+        <div class="timeline-step" id="ts-preparing">
+          <span class="dot"></span>
+          <div><strong>Preparing in Kitchen</strong><span>Chef is preparing your fresh meal</span></div>
+        </div>
+        <div class="timeline-step" id="ts-ready">
+          <span class="dot"></span>
+          <div><strong>Ready to Serve</strong><span>Bringing to your table</span></div>
+        </div>
+      </div>
+
+      <button id="close-success-modal-btn" class="btn-primary full" style="margin-top:20px;" type="button">OK — Browse Menu</button>
+    </div>
+  </div>
+
+  <script type="module" src="./menu.js"></script>
+</body>
+</html>

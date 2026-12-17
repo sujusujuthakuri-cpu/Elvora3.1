@@ -66,17 +66,24 @@ data class QrCodeEntity(
   val targetUrl: String,
   val isActive: Boolean = true,
   val createdAtMillis: Long = System.currentTimeMillis(),
-  val updatedAtMillis: Long = System.currentTimeMillis()
+  val updatedAtMillis: Long = System.currentTimeMillis(),
+  val scanCount: Int = 0,
+  val lastScannedMillis: Long = 0L,
+  val generationCount: Int = 1
 )
 
 @Entity(
   tableName = "qr_order_links",
-  indices = [Index(name = "idx_qr_order_cloud_id", value = ["cloudOrderId"], unique = true)]
+  indices = [
+    Index(name = "idx_qr_order_cloud_id", value = ["cloudOrderId"], unique = true),
+    Index(name = "idx_qr_order_idempotency", value = ["idempotencyKey"])
+  ]
 )
 data class QrOrderLinkEntity(
   @PrimaryKey val localOrderId: Long,
   val cloudOrderId: String,
-  val restaurantToken: String
+  val restaurantToken: String,
+  val idempotencyKey: String = ""
 )
 
 @Entity(

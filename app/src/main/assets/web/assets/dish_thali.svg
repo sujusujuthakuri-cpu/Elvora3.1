@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220" role="img" aria-label="Traditional Thali Platter">
+  <defs>
+    <linearGradient id="bgt" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F7EFE4"/>
+      <stop offset="100%" stop-color="#E7D4BD"/>
+    </linearGradient>
+    <radialGradient id="brass" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#F7DF8D"/>
+      <stop offset="100%" stop-color="#C8932B"/>
+    </radialGradient>
+  </defs>
+  <rect width="320" height="220" rx="20" fill="url(#bgt)"/>
+  <circle cx="160" cy="112" r="88" fill="url(#brass)" stroke="#A77318" stroke-width="5"/>
+  <circle cx="160" cy="112" r="78" fill="#F3D67B" opacity="0.45"/>
+  <ellipse cx="160" cy="134" rx="34" ry="26" fill="#FFFFFF" stroke="#E4DEC8" stroke-width="2"/>
+  <circle cx="160" cy="128" r="12" fill="#E8B93D"/>
+  <circle cx="114" cy="88" r="21" fill="#D59E3A" stroke="#9F6B13" stroke-width="2"/>
+  <circle cx="114" cy="88" r="16" fill="#E27B1A"/>
+  <circle cx="160" cy="70" r="20" fill="#D59E3A" stroke="#9F6B13" stroke-width="2"/>
+  <circle cx="160" cy="70" r="15" fill="#467C39"/>
+  <circle cx="206" cy="88" r="21" fill="#D59E3A" stroke="#9F6B13" stroke-width="2"/>
+  <circle cx="206" cy="88" r="16" fill="#BC4025"/>
+  <ellipse cx="108" cy="138" rx="18" ry="14" fill="#F7E4B6" stroke="#C59D56" stroke-width="1.5"/>
+  <ellipse cx="212" cy="138" rx="18" ry="14" fill="#FFF8EB" stroke="#DFC9A4" stroke-width="1.5"/>
+</svg>

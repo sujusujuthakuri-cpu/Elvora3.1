@@ -259,6 +259,24 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
                 Text("Share Link", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
               }
             }
+
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = Color(0xFFF59E0B).copy(alpha = 0.35f),
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clickable { viewModel.navigateTo(ElvoraScreen.QrMenuHub) }
+                .testTag("dashboard_qr_menu_chip")
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+              ) {
+                Icon(Icons.Default.QrCode, contentDescription = "Digital QR Menu", tint = Color.White, modifier = Modifier.size(14.dp))
+                Text("QR Menu", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+              }
+            }
           }
 
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -333,6 +351,44 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
                 )
               }
             }
+          }
+        }
+      }
+    }
+
+    // Digital QR Menu & Table QR Ordering Banner
+    item {
+      Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        modifier = Modifier.fillMaxWidth().clickable { viewModel.navigateTo(ElvoraScreen.QrMenuHub) }.testTag("dashboard_qr_banner")
+      ) {
+        Row(
+          modifier = Modifier.padding(14.dp).fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
+            Box(
+              modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(ElvoraPrimary.copy(alpha = 0.14f)),
+              contentAlignment = Alignment.Center
+            ) {
+              Icon(Icons.Default.QrCode2, contentDescription = null, tint = ElvoraPrimary, modifier = Modifier.size(26.dp))
+            }
+            Column {
+              Text("Digital QR Menu & Table QRs", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+              Text("Contactless customer ordering & live order intake", style = MaterialTheme.typography.bodySmall, color = ElvoraGrayText)
+            }
+          }
+          Button(
+            onClick = { viewModel.navigateTo(ElvoraScreen.QrMenuHub) },
+            colors = ButtonDefaults.buttonColors(containerColor = ElvoraPrimary),
+            shape = RoundedCornerShape(8.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.testTag("dashboard_view_qrs_button")
+          ) {
+            Text("View QRs", fontSize = 12.sp, fontWeight = FontWeight.Bold)
           }
         }
       }
@@ -821,10 +877,15 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
             }
           }
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            val financeLocked = !entitlements.isFeatureUnlocked(ElvoraFeature.ADVANCED_FINANCE_PNL)
-            QuickLinkCard(modifier = Modifier.weight(1f), title = "Menu Management", icon = Icons.Default.RestaurantMenu, color = ElvoraPrimary) {
+            QuickLinkCard(modifier = Modifier.weight(1f), title = "Menu Food List", icon = Icons.Default.RestaurantMenu, color = ElvoraPrimary) {
               viewModel.navigateTo(ElvoraScreen.Menu)
             }
+            QuickLinkCard(modifier = Modifier.weight(1f), title = "Digital QR Menu & QRs", icon = Icons.Default.QrCode, color = ElvoraPurple) {
+              viewModel.navigateTo(ElvoraScreen.QrMenuHub)
+            }
+          }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val financeLocked = !entitlements.isFeatureUnlocked(ElvoraFeature.ADVANCED_FINANCE_PNL)
             QuickLinkCard(
               modifier = Modifier.weight(1f),
               title = if (financeLocked) "Finance P&L 🔒 (Locked)" else "Finance & P&L",
@@ -832,15 +893,6 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
               color = if (financeLocked) ElvoraGrayText else ElvoraGreen
             ) {
               viewModel.navigateTo(ElvoraScreen.Finance)
-            }
-          }
-          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            QuickLinkCard(modifier = Modifier.weight(1f), title = "QR Menu & Ordering", icon = Icons.Default.QrCode2, color = ElvoraPrimary) {
-              viewModel.selectedQrTableNumberFilter = null
-              viewModel.navigateTo(ElvoraScreen.QrMenuHub)
-            }
-            QuickLinkCard(modifier = Modifier.weight(1f), title = "Preview QR Menu", icon = Icons.Default.PhoneAndroid, color = ElvoraGold) {
-              viewModel.navigateTo(ElvoraScreen.CustomerMenuPreview)
             }
           }
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

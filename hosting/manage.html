@@ -70,10 +70,6 @@
           <button id="email-signup-btn" class="btn-secondary flex-1" type="button">Create Account</button>
         </div>
       </form>
-
-      <div class="auth-footer-links">
-        <a href="./index.html" class="text-link">&larr; Back to Customer QR Menu</a>
-      </div>
     </div>
   </section>
 
@@ -152,7 +148,7 @@
 
       <nav class="rail-nav" id="rail-nav">
         <button class="nav-btn active" data-tab="dashboard" type="button">Overview</button>
-        <button class="nav-btn" data-tab="orders" type="button">Orders &amp; QR <span id="qr-badge-rail" class="count-pill hidden">0</span></button>
+        <button class="nav-btn" data-tab="orders" type="button">Orders</button>
         <button class="nav-btn" data-tab="kds" type="button">Kitchen (KDS)</button>
         <button class="nav-btn" data-tab="tables" type="button">Tables</button>
         <button class="nav-btn" data-tab="menu" data-role="Owner,Manager" type="button">Menu Catalog</button>
@@ -187,7 +183,6 @@
           </div>
         </div>
         <div class="topbar-actions">
-          <button id="open-qr-menu-btn" class="btn-ghost desktop-only" type="button">View Customer Menu</button>
           <button id="share-btn-top" class="btn-primary compact" type="button">Share Link</button>
         </div>
       </header>
@@ -205,7 +200,6 @@
           </div>
           <div id="drawer-nav-list" class="drawer-nav"></div>
           <div class="drawer-footer">
-            <button id="drawer-open-customer-menu" class="btn-secondary full" type="button">Open Customer QR Menu</button>
             <button id="signout-btn-mobile" class="btn-danger-outline full" type="button">Sign Out</button>
           </div>
         </div>
@@ -232,10 +226,10 @@
           <div class="split-cards">
             <div class="panel-card">
               <div class="panel-head">
-                <h3>Live QR Orders</h3>
+                <h3>Active POS Orders</h3>
                 <button class="text-link-btn" data-jump="orders" type="button">Open Orders &rarr;</button>
               </div>
-              <div id="dash-qr-preview" class="compact-list"></div>
+              <div id="dash-pos-preview" class="compact-list"></div>
             </div>
             <div class="panel-card">
               <div class="panel-head">
@@ -247,17 +241,13 @@
           </div>
         </section>
 
-        <!-- 2. ORDERS & LIVE QR ORDERS -->
+        <!-- 2. POS & COUNTER ORDERS -->
         <section id="tab-orders" class="tab-panel hidden">
           <div class="section-bar">
-            <div class="segmented-control">
-              <button id="subtab-qr-btn" class="seg-btn active" type="button">Live QR Orders</button>
-              <button id="subtab-pos-btn" class="seg-btn" type="button">POS &amp; Counter Orders</button>
-            </div>
+            <h2 class="section-title">POS &amp; Counter Orders</h2>
             <button id="create-pos-order-btn" class="btn-primary" type="button">+ New POS Order</button>
           </div>
-          <div id="qr-orders-list" class="cards-grid"></div>
-          <div id="pos-orders-list" class="cards-grid hidden"></div>
+          <div id="pos-orders-list" class="cards-grid"></div>
         </section>
 
         <!-- 3. KITCHEN DISPLAY (KDS) -->
@@ -265,7 +255,7 @@
           <div class="section-bar">
             <div>
               <h2 class="section-title">Kitchen Display System</h2>
-              <p class="muted-text">Real-time active tickets from POS and Table QR orders.</p>
+              <p class="muted-text">Real-time active kitchen tickets from POS orders.</p>
             </div>
             <label class="toggle-chip">
               <input id="kds-sound-toggle" type="checkbox" checked />
@@ -409,7 +399,7 @@
             <div class="field-group">
               <label for="set-public-url">Public HTTPS Base URL *</label>
               <input id="set-public-url" type="url" maxlength="250" placeholder="https://your-elvora-domain.com" required />
-              <small class="muted-text">Shareable portal links automatically target <code>&lt;base-url&gt;/manage.html</code>. Customer QR menus target <code>&lt;base-url&gt;/?r=...</code>.</small>
+              <small class="muted-text">Shareable portal links automatically target <code>&lt;base-url&gt;/manage.html</code>.</small>
             </div>
             <div class="field-group">
               <label for="set-maps-url">Google Maps URL (Optional)</label>
