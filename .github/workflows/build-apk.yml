@@ -146,7 +146,7 @@ jobs:
 
       - name: Build debug APK
         run: >
-          gradle :app:assembleDebug
+          ./gradlew :app:assembleDebug
           --stacktrace
           --no-daemon
           --no-configuration-cache
