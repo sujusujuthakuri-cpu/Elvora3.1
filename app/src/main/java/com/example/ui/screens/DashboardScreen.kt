@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -389,6 +392,117 @@ fun DashboardScreen(viewModel: ElvoraViewModel) {
             modifier = Modifier.testTag("dashboard_view_qrs_button")
           ) {
             Text("View QRs", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          }
+        }
+      }
+    }
+
+    // RestroX-style Support Card (We're here to help you 🖐️ - Binita Gurung +977 9802853066 - WhatsApp & Call)
+    item {
+      val supportPhone = "+9779802853066"
+      Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF1D4ED8)), // Professional Blue Header
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        modifier = Modifier.fillMaxWidth().testTag("restrox_support_card")
+      ) {
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(0.dp)
+        ) {
+          // Header section
+          Column(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+          ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              Icon(Icons.Default.SupportAgent, contentDescription = null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(16.dp))
+              Text("ELVORA SUPPORT", color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            }
+            Text("We're here to help you 🖐️", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+          }
+
+          // White inner card body
+          Surface(
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+          ) {
+            Column(
+              modifier = Modifier.padding(16.dp),
+              verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+              // Support Agent Profile & Phone
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+              ) {
+                Box(modifier = Modifier.size(52.dp)) {
+                  Surface(
+                    shape = CircleShape,
+                    color = ElvoraPrimary.copy(alpha = 0.15f),
+                    modifier = Modifier.fillMaxSize()
+                  ) {
+                    Box(contentAlignment = Alignment.Center) {
+                      Icon(Icons.Default.Person, contentDescription = "Binita Gurung", tint = ElvoraPrimary, modifier = Modifier.size(28.dp))
+                    }
+                  }
+                  // Online green dot
+                  Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF10B981),
+                    modifier = Modifier.size(14.dp).align(Alignment.BottomEnd)
+                  ) {
+                    Box(modifier = Modifier.border(2.dp, MaterialTheme.colorScheme.surface, CircleShape))
+                  }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Text("Binita Gurung", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface)
+                  Text("+977 9802853066", fontSize = 14.sp, color = ElvoraGrayText, fontWeight = FontWeight.Medium)
+                }
+              }
+
+              // Action buttons row (WhatsApp Chat + Phone Call)
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                // WhatsApp Button (Green)
+                Button(
+                  onClick = {
+                    val url = "https://wa.me/9779802853066?text=Hello%20Binita,%20I%20need%20help%20with%20my%20ELVORA%20Cafe%20Management%20App."
+                    runCatching {
+                      context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
+                  },
+                  colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)), // WhatsApp Green
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.weight(1f).height(50.dp).testTag("whatsapp_support_button"),
+                  contentPadding = PaddingValues(horizontal = 8.dp)
+                ) {
+                  Icon(Icons.Default.Chat, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                  Spacer(Modifier.width(8.dp))
+                  Text("Chat on WhatsApp", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+
+                // Phone Call Button (Outlined Square)
+                OutlinedButton(
+                  onClick = {
+                    runCatching {
+                      context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$supportPhone")))
+                    }
+                  },
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.size(50.dp).testTag("call_support_button"),
+                  contentPadding = PaddingValues(0.dp)
+                ) {
+                  Icon(Icons.Default.Phone, contentDescription = "Call Support", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
+                }
+              }
+            }
           }
         }
       }
